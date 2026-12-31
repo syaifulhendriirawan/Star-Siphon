@@ -12,6 +12,7 @@ signal strike_sequence_finished()
 signal upgrade_purchase_requested(upgrade_id: String)
 signal extra_run_ad_requested()
 signal blackout_requested()
+signal perk_selected_requested(perk_id: String)
 
 const HOLD_CHARGE_NORMAL_SEC: float = 0.45
 const HOLD_CHARGE_TURBO_SEC: float = 0.20
@@ -44,6 +45,7 @@ const DEFAULT_STRIKE_ORIGIN_UV: Vector2 = Vector2(0.5, 0.36)
 @onready var _upgrades_button: Button = %UpgradesButton
 @onready var _upgrade_panel: UpgradePanel = %UpgradePanel
 @onready var _blackout_overlay: BlackoutOverlay = %BlackoutOverlay
+@onready var _perk_draft_overlay: PerkDraftOverlay = %PerkDraftOverlay
 @onready var _turbo_toggle_button: Button = %TurboToggleButton
 @onready var _fire_beam_button: Button = %FireBeamButton
 @onready var _charge_progress_bar: ProgressBar = %ChargeProgressBar
@@ -53,6 +55,7 @@ var _is_paused: bool = false
 var _is_visible_state: bool = false
 var _strike_affordable: bool = false
 var _is_striking: bool = false
+var _is_perk_draft: bool = false
 var _strike_cost: int = 15
 var _strike_credit: int = 15
 var _strikes_fired: int = 0
@@ -87,6 +90,8 @@ func _ready() -> void:
 	if _blackout_overlay != null:
 		_blackout_overlay.extra_run_ad_requested.connect(_on_blackout_extra_run_ad_requested)
 		_blackout_overlay.blackout_requested.connect(_on_blackout_requested)
+	if _perk_draft_overlay != null:
+		_perk_draft_overlay.perk_selected_requested.connect(_on_perk_draft_selected_requested)
 	_station_root.resized.connect(_layout_orbital_rig)
 	_top_margin.resized.connect(_layout_orbital_rig)
 	_bottom_margin.resized.connect(_layout_orbital_rig)
@@ -194,11 +199,14 @@ func show_station(aether_energy: int, result: SiphonRunResult, aether_gained: in
 func hide_station() -> void:
 	_is_visible_state = false
 	_is_striking = false
+	_is_perk_draft = false
 	visible = false
 	_fired_this_hold = false
 	close_upgrade_panel(false)
 	if _blackout_overlay != null:
 		_blackout_overlay.visible = false
+	if _perk_draft_overlay != null:
+		_perk_draft_overlay.hide_draft()
 	_reset_charge()
 	if _presenter != null:
 		_presenter.cancel_strike()
@@ -346,8 +354,38 @@ func refresh_upgrade_panel(economy: EconomyState) -> void:
 		_upgrade_panel.refresh_from_economy(economy)
 
 
+func open_perk_draft(
+	options: Array[String],
+	pending_count: int,
+	economy: EconomyState
+) -> void:
+	_is_perk_draft = true
+	close_upgrade_panel(false)
+	_layout_orbital_rig()
+	if _perk_draft_overlay != null:
+		_perk_draft_overlay.configure_draft(options, pending_count, economy, _is_paused)
+	_sync_blackout_overlay()
+	_sync_controls()
+	if not _is_paused and _perk_draft_overlay != null:
+		_perk_draft_overlay.focus_first_button()
+
+
+func close_perk_draft(restore_focus: bool = true) -> void:
+	_is_perk_draft = false
+	if _perk_draft_overlay != null:
+		_perk_draft_overlay.hide_draft()
+	_sync_blackout_overlay()
+	_sync_controls()
+	if restore_focus:
+		_focus_primary_button()
+
+
+func get_perk_draft_overlay() -> PerkDraftOverlay:
+	return _perk_draft_overlay
+
+
 func open_upgrade_panel() -> void:
-	if _upgrade_panel == null or _is_paused or _is_striking or not _is_visible_state:
+	if _upgrade_panel == null or _is_paused or _is_striking or _is_perk_draft or not _is_visible_state:
 		return
 	_upgrade_panel.visible = true
 	if _upgrades_button != null:
@@ -374,18 +412,30 @@ func focus_current_primary() -> void:
 	_focus_primary_button()
 
 
-func set_last_run_receipt(result: SiphonRunResult, aether_gained: int) -> void:
+func set_last_run_receipt(
+	result: SiphonRunResult,
+	aether_gained: int,
+	emergency_bonus: int = 0
+) -> void:
 	if _receipt_label == null:
 		return
 	if result == null:
 		_receipt_label.text = "READY | +0 Aether"
 		return
 	var reason_short: String = _format_end_reason_short(result.end_reason)
-	_receipt_label.text = "%s | +%d -> +%d Aether" % [
-		reason_short,
-		maxi(0, result.star_shards_collected),
-		maxi(0, aether_gained),
-	]
+	if result.end_reason == SiphonRunResult.EndReason.SHIELD_DEPLETED and emergency_bonus > 0:
+		_receipt_label.text = "%s | +%d -> +%d Aether (+%d)" % [
+			reason_short,
+			maxi(0, result.star_shards_collected),
+			maxi(0, aether_gained),
+			emergency_bonus,
+		]
+	else:
+		_receipt_label.text = "%s | +%d -> +%d Aether" % [
+			reason_short,
+			maxi(0, result.star_shards_collected),
+			maxi(0, aether_gained),
+		]
 
 
 func set_progress_readout(restoration: float, depletion: float) -> void:
@@ -396,6 +446,11 @@ func set_progress_readout(restoration: float, depletion: float) -> void:
 		]
 	if _presenter != null and not _presenter.is_striking():
 		_presenter.set_progress_visuals(restoration, depletion)
+
+
+func set_biome_visuals(crystal_forest: float, ion_aurora: float) -> void:
+	if _presenter != null:
+		_presenter.set_biome_visuals(crystal_forest, ion_aurora)
 
 
 func set_strike_affordable(affordable: bool) -> void:
@@ -518,6 +573,13 @@ func _layout_orbital_rig() -> void:
 		_upgrade_panel.anchor_bottom = 0.0
 		_upgrade_panel.position = Vector2(16.0, band_top + maxf(0.0, (band_height - panel_h) * 0.5))
 		_upgrade_panel.size = Vector2(panel_w, panel_h)
+	if _perk_draft_overlay != null:
+		_perk_draft_overlay.anchor_left = 0.0
+		_perk_draft_overlay.anchor_right = 0.0
+		_perk_draft_overlay.anchor_top = 0.0
+		_perk_draft_overlay.anchor_bottom = 0.0
+		_perk_draft_overlay.position = Vector2(10.0, band_top)
+		_perk_draft_overlay.size = Vector2(maxf(0.0, pivot_size.x - 20.0), band_height)
 
 	var side: float = minf(pivot_size.x, stage_height)
 	var expected_planet_rect := Rect2(
@@ -581,6 +643,9 @@ func _focus_primary_button() -> void:
 	var active: bool = _is_visible_state and not _is_paused and not _is_striking
 	if not active or not is_inside_tree():
 		return
+	if _is_perk_draft and _perk_draft_overlay != null and _perk_draft_overlay.visible:
+		_perk_draft_overlay.focus_first_button()
+		return
 	if _upgrade_panel != null and _upgrade_panel.visible:
 		_upgrade_panel.focus_first_interactive()
 		return
@@ -604,7 +669,7 @@ func _mark_input_handled() -> void:
 
 
 func _sync_controls() -> void:
-	var active: bool = _is_visible_state and not _is_paused and not _is_striking
+	var active: bool = _is_visible_state and not _is_paused and not _is_striking and not _is_perk_draft
 	var fire_enabled: bool = active and _strike_affordable
 	var turbo_active: bool = active and _turbo_unlocked
 	var launch_enabled: bool = active and _runs_remaining > 0
@@ -630,7 +695,9 @@ func _sync_controls() -> void:
 		_upgrade_panel.set_interaction_state(_is_paused, _is_striking)
 	if _blackout_overlay != null:
 		_blackout_overlay.set_interaction_state(_is_paused, _is_striking)
-	if not active:
+	if _perk_draft_overlay != null:
+		_perk_draft_overlay.set_paused(_is_paused)
+	if not active and not _is_perk_draft:
 		_release_station_focus()
 
 
@@ -639,7 +706,7 @@ func _sync_blackout_overlay() -> void:
 		return
 	var panel_open: bool = _upgrade_panel != null and _upgrade_panel.visible
 	_blackout_overlay.configure_state(
-		_deadline_reached and not panel_open,
+		_deadline_reached and not panel_open and not _is_perk_draft,
 		_quota_paid,
 		_quota_target,
 		_strike_affordable,
@@ -651,7 +718,7 @@ func _sync_blackout_overlay() -> void:
 
 
 func _can_charge_fire() -> bool:
-	return _is_visible_state and not _is_paused and not _is_striking and _strike_affordable
+	return _is_visible_state and not _is_paused and not _is_striking and not _is_perk_draft and _strike_affordable
 
 
 func _is_holding_fire() -> bool:
@@ -771,6 +838,12 @@ func _on_blackout_extra_run_ad_requested() -> void:
 func _on_blackout_requested() -> void:
 	close_upgrade_panel(false)
 	blackout_requested.emit()
+
+
+func _on_perk_draft_selected_requested(perk_id: String) -> void:
+	if _is_paused or not _is_perk_draft:
+		return
+	perk_selected_requested.emit(perk_id)
 
 
 func _format_end_reason_short(reason: SiphonRunResult.EndReason) -> String:

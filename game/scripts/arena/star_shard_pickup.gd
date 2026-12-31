@@ -20,7 +20,14 @@ func launch(initial_velocity: Vector2) -> void:
 	_velocity = initial_velocity
 
 
-func step_pickup(delta: float, rig_pos: Vector2, magnet_radius: float, pickup_radius: float) -> void:
+func step_pickup(
+	delta: float,
+	rig_pos: Vector2,
+	magnet_radius: float,
+	pickup_radius: float,
+	accel_mult: float = 1.0,
+	speed_mult: float = 1.0
+) -> void:
 	if _collected or is_queued_for_deletion():
 		return
 
@@ -35,9 +42,11 @@ func step_pickup(delta: float, rig_pos: Vector2, magnet_radius: float, pickup_ra
 
 	if dist <= magnet_radius and dist > 0.001:
 		var pull_dir: Vector2 = to_rig / dist
-		_velocity += pull_dir * pull_acceleration * delta
-		if _velocity.length() > max_pull_speed:
-			_velocity = _velocity.normalized() * max_pull_speed
+		var eff_accel: float = pull_acceleration * maxf(1.0, accel_mult)
+		var eff_max_speed: float = max_pull_speed * maxf(1.0, speed_mult)
+		_velocity += pull_dir * eff_accel * delta
+		if _velocity.length() > eff_max_speed:
+			_velocity = _velocity.normalized() * eff_max_speed
 	else:
 		var drag_blend: float = 1.0 - exp(-scatter_drag * delta)
 		_velocity = _velocity.lerp(Vector2.ZERO, drag_blend)

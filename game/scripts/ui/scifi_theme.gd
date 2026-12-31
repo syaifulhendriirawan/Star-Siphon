@@ -303,3 +303,70 @@ static func _register_station_drawer_variations(theme: Theme, btn_disabled: Styl
 	theme.set_stylebox("focus", "BlackoutActionButton", blackout_btn_hover)
 	theme.set_stylebox("pressed", "BlackoutActionButton", tab_active)
 	theme.set_stylebox("disabled", "BlackoutActionButton", compact_disabled)
+
+	# --- Mutation Perk Draft overlay variations (all fonts >= 18px) ---
+	var draft_backdrop := StyleBoxFlat.new()
+	draft_backdrop.bg_color = Color(0.03, 0.05, 0.11, 0.88)
+	draft_backdrop.border_color = Color(0.28, 0.82, 0.96, 0.65)
+	draft_backdrop.set_border_width_all(1)
+	draft_backdrop.set_corner_radius_all(8)
+	draft_backdrop.content_margin_left = 10.0
+	draft_backdrop.content_margin_right = 10.0
+	draft_backdrop.content_margin_top = 8.0
+	draft_backdrop.content_margin_bottom = 8.0
+	theme.set_type_variation(&"PerkDraftBackdropPanel", &"PanelContainer")
+	theme.set_stylebox("panel", "PerkDraftBackdropPanel", draft_backdrop)
+
+	var perk_card := StyleBoxFlat.new()
+	perk_card.bg_color = Color(0.06, 0.10, 0.19, 0.96)
+	perk_card.border_color = Color(0.32, 0.80, 0.98, 0.80)
+	perk_card.set_border_width_all(2)
+	perk_card.set_corner_radius_all(7)
+	perk_card.content_margin_left = 10.0
+	perk_card.content_margin_right = 10.0
+	perk_card.content_margin_top = 8.0
+	perk_card.content_margin_bottom = 8.0
+	theme.set_type_variation(&"PerkCardPanel", &"PanelContainer")
+	theme.set_stylebox("panel", "PerkCardPanel", perk_card)
+
+	var perk_card_biome := perk_card.duplicate() as StyleBoxFlat
+	perk_card_biome.bg_color = Color(0.05, 0.13, 0.19, 0.97)
+	perk_card_biome.border_color = Color(0.22, 0.96, 0.72, 0.92)
+	theme.set_type_variation(&"PerkCardBiomePanel", &"PanelContainer")
+	theme.set_stylebox("panel", "PerkCardBiomePanel", perk_card_biome)
+
+	theme.set_type_variation(&"PerkHeaderLabel", &"Label")
+	theme.set_font_size("font_size", "PerkHeaderLabel", 20)
+	theme.set_color("font_color", "PerkHeaderLabel", Color(0.76, 0.96, 1.0, 1.0))
+
+	theme.set_type_variation(&"PerkTitleLabel", &"Label")
+	theme.set_font_size("font_size", "PerkTitleLabel", 20)
+	theme.set_color("font_color", "PerkTitleLabel", Color(0.95, 0.99, 1.0, 1.0))
+
+	theme.set_type_variation(&"PerkTagBiomeLabel", &"Label")
+	theme.set_font_size("font_size", "PerkTagBiomeLabel", 18)
+	theme.set_color("font_color", "PerkTagBiomeLabel", Color(0.28, 0.98, 0.74, 1.0))
+
+	theme.set_type_variation(&"PerkTagTacticalLabel", &"Label")
+	theme.set_font_size("font_size", "PerkTagTacticalLabel", 18)
+	theme.set_color("font_color", "PerkTagTacticalLabel", Color(1.0, 0.82, 0.42, 1.0))
+
+	theme.set_type_variation(&"PerkDescLabel", &"Label")
+	theme.set_font_size("font_size", "PerkDescLabel", 18)
+	theme.set_color("font_color", "PerkDescLabel", Color(0.78, 0.90, 0.97, 1.0))
+
+	theme.set_type_variation(&"PerkStackLabel", &"Label")
+	theme.set_font_size("font_size", "PerkStackLabel", 18)
+	theme.set_color("font_color", "PerkStackLabel", AETHER_TEXT)
+
+	var perk_btn_normal := blackout_btn_normal.duplicate() as StyleBoxFlat
+	perk_btn_normal.border_color = Color(0.36, 0.92, 1.0, 0.90)
+	var perk_btn_hover := blackout_btn_hover.duplicate() as StyleBoxFlat
+	perk_btn_hover.border_color = Color(0.70, 0.99, 1.0, 1.0)
+	theme.set_type_variation(&"PerkSelectButton", &"Button")
+	theme.set_font_size("font_size", "PerkSelectButton", 18)
+	theme.set_stylebox("normal", "PerkSelectButton", perk_btn_normal)
+	theme.set_stylebox("hover", "PerkSelectButton", perk_btn_hover)
+	theme.set_stylebox("focus", "PerkSelectButton", perk_btn_hover)
+	theme.set_stylebox("pressed", "PerkSelectButton", tab_active)
+	theme.set_stylebox("disabled", "PerkSelectButton", compact_disabled)

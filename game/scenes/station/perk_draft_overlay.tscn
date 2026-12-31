@@ -1,0 +1,182 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/station/perk_draft_overlay.gd" id="1_perk_overlay"]
+
+[node name="PerkDraftOverlay" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 0
+offset_right = 780.0
+offset_bottom = 280.0
+mouse_filter = 0
+script = ExtResource("1_perk_overlay")
+
+[node name="BackdropPanel" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+theme_type_variation = &"PerkDraftBackdropPanel"
+
+[node name="OuterVBox" type="VBoxContainer" parent="BackdropPanel"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="HeaderLabel" type="Label" parent="BackdropPanel/OuterVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"PerkHeaderLabel"
+text = "CHOOSE MUTATION PERK"
+horizontal_alignment = 1
+
+[node name="CardsBox" type="BoxContainer" parent="BackdropPanel/OuterVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="Card0" type="PanelContainer" parent="BackdropPanel/OuterVBox/CardsBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_type_variation = &"PerkCardPanel"
+
+[node name="CardVBox" type="VBoxContainer" parent="BackdropPanel/OuterVBox/CardsBox/Card0"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="MetaRow" type="HBoxContainer" parent="BackdropPanel/OuterVBox/CardsBox/Card0/CardVBox"]
+layout_mode = 2
+
+[node name="TagLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card0/CardVBox/MetaRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"PerkTagTacticalLabel"
+text = "BIOME"
+
+[node name="StackLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card0/CardVBox/MetaRow"]
+layout_mode = 2
+theme_type_variation = &"PerkStackLabel"
+text = "NEW"
+horizontal_alignment = 2
+
+[node name="TitleLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card0/CardVBox"]
+layout_mode = 2
+theme_type_variation = &"PerkTitleLabel"
+text = "Crystal Forest"
+autowrap_mode = 3
+
+[node name="DescLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card0/CardVBox"]
+layout_mode = 2
+theme_type_variation = &"PerkDescLabel"
+text = "Laser ricochets to nearby crystals"
+autowrap_mode = 3
+
+[node name="CardSpacer" type="Control" parent="BackdropPanel/OuterVBox/CardsBox/Card0/CardVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="SelectButton" type="Button" parent="BackdropPanel/OuterVBox/CardsBox/Card0/CardVBox"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+theme_type_variation = &"PerkSelectButton"
+text = "SELECT"
+
+[node name="Card1" type="PanelContainer" parent="BackdropPanel/OuterVBox/CardsBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_type_variation = &"PerkCardPanel"
+
+[node name="CardVBox" type="VBoxContainer" parent="BackdropPanel/OuterVBox/CardsBox/Card1"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="MetaRow" type="HBoxContainer" parent="BackdropPanel/OuterVBox/CardsBox/Card1/CardVBox"]
+layout_mode = 2
+
+[node name="TagLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card1/CardVBox/MetaRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"PerkTagTacticalLabel"
+text = "BIOME"
+
+[node name="StackLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card1/CardVBox/MetaRow"]
+layout_mode = 2
+theme_type_variation = &"PerkStackLabel"
+text = "NEW"
+horizontal_alignment = 2
+
+[node name="TitleLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card1/CardVBox"]
+layout_mode = 2
+theme_type_variation = &"PerkTitleLabel"
+text = "Ion Aurora"
+autowrap_mode = 3
+
+[node name="DescLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card1/CardVBox"]
+layout_mode = 2
+theme_type_variation = &"PerkDescLabel"
+text = "Faster heat cool & shatter combo bonus"
+autowrap_mode = 3
+
+[node name="CardSpacer" type="Control" parent="BackdropPanel/OuterVBox/CardsBox/Card1/CardVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="SelectButton" type="Button" parent="BackdropPanel/OuterVBox/CardsBox/Card1/CardVBox"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+theme_type_variation = &"PerkSelectButton"
+text = "SELECT"
+
+[node name="Card2" type="PanelContainer" parent="BackdropPanel/OuterVBox/CardsBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_type_variation = &"PerkCardPanel"
+
+[node name="CardVBox" type="VBoxContainer" parent="BackdropPanel/OuterVBox/CardsBox/Card2"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="MetaRow" type="HBoxContainer" parent="BackdropPanel/OuterVBox/CardsBox/Card2/CardVBox"]
+layout_mode = 2
+
+[node name="TagLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card2/CardVBox/MetaRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"PerkTagTacticalLabel"
+text = "VENT"
+
+[node name="StackLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card2/CardVBox/MetaRow"]
+layout_mode = 2
+theme_type_variation = &"PerkStackLabel"
+text = "NEW"
+horizontal_alignment = 2
+
+[node name="TitleLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card2/CardVBox"]
+layout_mode = 2
+theme_type_variation = &"PerkTitleLabel"
+text = "Shockwave Vent"
+autowrap_mode = 3
+
+[node name="DescLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card2/CardVBox"]
+layout_mode = 2
+theme_type_variation = &"PerkDescLabel"
+text = "Heat Vent blasts wider & hits harder"
+autowrap_mode = 3
+
+[node name="CardSpacer" type="Control" parent="BackdropPanel/OuterVBox/CardsBox/Card2/CardVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="SelectButton" type="Button" parent="BackdropPanel/OuterVBox/CardsBox/Card2/CardVBox"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+theme_type_variation = &"PerkSelectButton"
+text = "SELECT"
