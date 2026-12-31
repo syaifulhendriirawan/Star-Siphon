@@ -1,0 +1,311 @@
+class_name SiphonRunArena
+extends Node2D
+## Playable nebula arena for a single 30-45s Siphon Run.
+## Owns the deterministic StarCrystal field, MiningRig auto-fire laser targeting,
+## StarShard magnet collection, and run timer.
+
+signal time_remaining_changed(remaining: float, total: float)
+signal star_shards_changed(total: int)
+signal run_finished(result: SiphonRunResult)
+
+const STAR_CRYSTAL_SCENE: PackedScene = preload("res://scenes/arena/star_crystal.tscn")
+const STAR_SHARD_PICKUP_SCENE: PackedScene = preload("res://scenes/arena/star_shard_pickup.tscn")
+
+@export var run_duration: float = 35.0
+@export var arena_bounds: Rect2 = Rect2(-460.0, -210.0, 920.0, 470.0)
+@export var spawn_seed: int = 4207
+@export var initial_crystal_count: int = 10
+@export var min_crystal_count: int = 6
+@export var max_crystal_count: int = 12
+@export var crystal_respawn_interval: float = 1.6
+
+@onready var _backdrop: NebulaBackdrop = $NebulaBackdrop
+@onready var _bounds_outline: Line2D = $BoundsOutline
+@onready var _crystals_layer: Node2D = $CrystalsLayer
+@onready var _shards_layer: Node2D = $ShardsLayer
+@onready var _mining_rig: MiningRig = $MiningRig
+
+var _rng := RandomNumberGenerator.new()
+var _is_running: bool = false
+var _is_paused: bool = false
+var _active_duration: float = 35.0
+var _time_remaining: float = 35.0
+var _star_shards: int = 0
+var _crystals_shattered: int = 0
+var _respawn_timer: float = 0.0
+
+
+func _ready() -> void:
+	if _backdrop != null:
+		_backdrop.build(spawn_seed)
+	_update_bounds_outline()
+	if _mining_rig != null:
+		_mining_rig.configure_bounds(arena_bounds)
+
+
+func _physics_process(delta: float) -> void:
+	if not _is_running or _is_paused:
+		return
+
+	_update_parallax()
+	_step_auto_fire_laser(delta)
+	_step_star_shards(delta)
+	_step_crystal_respawn(delta)
+
+	_time_remaining = maxf(0.0, _time_remaining - delta)
+	time_remaining_changed.emit(_time_remaining, _active_duration)
+	if _time_remaining <= 0.0:
+		_finish_run(SiphonRunResult.EndReason.TIMER_EXPIRED)
+
+
+func start_run(duration_override: float = -1.0) -> void:
+	_active_duration = duration_override if duration_override > 0.0 else run_duration
+	_time_remaining = _active_duration
+	_star_shards = 0
+	_crystals_shattered = 0
+	_respawn_timer = 0.0
+	_is_running = true
+	_is_paused = false
+	_rng.seed = spawn_seed
+
+	_clear_run_entities()
+
+	if _mining_rig != null:
+		_mining_rig.configure_bounds(arena_bounds)
+		_mining_rig.reset_for_run(arena_bounds.get_center())
+		_mining_rig.set_active(true)
+		_mining_rig.set_paused(false)
+
+	_spawn_initial_crystals()
+
+	star_shards_changed.emit(_star_shards)
+	time_remaining_changed.emit(_time_remaining, _active_duration)
+
+
+func warp_out(reason: SiphonRunResult.EndReason = SiphonRunResult.EndReason.MANUAL_WARP) -> void:
+	if not _is_running:
+		return
+	_finish_run(reason)
+
+
+func set_paused(paused: bool) -> void:
+	_is_paused = paused
+	if _mining_rig != null:
+		_mining_rig.set_paused(paused)
+	if _crystals_layer != null:
+		for child: Node in _crystals_layer.get_children():
+			if child is StarCrystal:
+				(child as StarCrystal).set_paused(paused)
+
+
+func is_running() -> bool:
+	return _is_running
+
+
+func is_paused() -> bool:
+	return _is_paused
+
+
+func get_time_remaining() -> float:
+	return _time_remaining
+
+
+func get_star_shards() -> int:
+	return _star_shards
+
+
+func get_crystals_shattered() -> int:
+	return _crystals_shattered
+
+
+func get_arena_bounds() -> Rect2:
+	return arena_bounds
+
+
+func get_mining_rig() -> MiningRig:
+	return _mining_rig
+
+
+func get_crystal_count() -> int:
+	var count: int = 0
+	for child: Node in _crystals_layer.get_children():
+		if child is StarCrystal and (child as StarCrystal).is_alive():
+			count += 1
+	return count
+
+
+func get_first_crystal() -> StarCrystal:
+	for child: Node in _crystals_layer.get_children():
+		if child is StarCrystal and (child as StarCrystal).is_alive():
+			return child as StarCrystal
+	return null
+
+
+func add_star_shards(amount: int) -> void:
+	if amount <= 0:
+		return
+	_star_shards += amount
+	star_shards_changed.emit(_star_shards)
+
+
+func _finish_run(reason: SiphonRunResult.EndReason) -> void:
+	_is_running = false
+	if _mining_rig != null:
+		_mining_rig.set_active(false)
+	var elapsed: float = maxf(0.0, _active_duration - _time_remaining)
+	var result := SiphonRunResult.new(
+		_star_shards,
+		_active_duration,
+		elapsed,
+		_time_remaining,
+		reason,
+		_crystals_shattered
+	)
+	run_finished.emit(result)
+
+
+func _clear_run_entities() -> void:
+	for child: Node in _crystals_layer.get_children():
+		child.queue_free()
+	for child: Node in _shards_layer.get_children():
+		child.queue_free()
+
+
+func _spawn_initial_crystals() -> void:
+	var rig_center: Vector2 = arena_bounds.get_center()
+	# Guarantee one welcoming crystal near the rig so action begins within the first second.
+	_spawn_crystal_at(rig_center + Vector2(145.0, -35.0), 36.0, 3)
+	for _i: int in range(maxi(0, initial_crystal_count - 1)):
+		_spawn_random_crystal(rig_center, 115.0)
+
+
+func _step_crystal_respawn(delta: float) -> void:
+	var live_count: int = get_crystal_count()
+	if live_count >= max_crystal_count:
+		_respawn_timer = 0.0
+		return
+	_respawn_timer += delta
+	var should_spawn: bool = live_count < min_crystal_count or _respawn_timer >= crystal_respawn_interval
+	if should_spawn:
+		_respawn_timer = 0.0
+		var rig_pos: Vector2 = _mining_rig.global_position if _mining_rig != null else arena_bounds.get_center()
+		_spawn_random_crystal(rig_pos, 140.0)
+
+
+func _spawn_random_crystal(avoid_pos: Vector2, min_avoid_dist: float) -> void:
+	var inset_bounds: Rect2 = arena_bounds.grow(-36.0)
+	var chosen_pos: Vector2 = inset_bounds.get_center()
+	var best_dist: float = -1.0
+	for _attempt: int in range(16):
+		var candidate := Vector2(
+			_rng.randf_range(inset_bounds.position.x, inset_bounds.end.x),
+			_rng.randf_range(inset_bounds.position.y, inset_bounds.end.y)
+		)
+		var dist_to_avoid: float = candidate.distance_to(avoid_pos)
+		if dist_to_avoid > best_dist:
+			best_dist = dist_to_avoid
+			chosen_pos = candidate
+		if dist_to_avoid < min_avoid_dist:
+			continue
+		if _is_too_close_to_existing_crystal(candidate, 72.0):
+			continue
+		chosen_pos = candidate
+		break
+
+	var is_rich: bool = _rng.randf() < 0.25
+	var hp: float = 64.0 if is_rich else 38.0
+	var reward: int = 5 if is_rich else 3
+	_spawn_crystal_at(chosen_pos, hp, reward)
+
+
+func _spawn_crystal_at(world_pos: Vector2, hp: float, reward: int) -> void:
+	var crystal := STAR_CRYSTAL_SCENE.instantiate() as StarCrystal
+	crystal.max_hp = hp
+	crystal.shard_reward = reward
+	crystal.position = _crystals_layer.to_local(world_pos)
+	crystal.set_paused(_is_paused)
+	crystal.shattered.connect(_on_crystal_shattered)
+	_crystals_layer.add_child(crystal)
+
+
+func _is_too_close_to_existing_crystal(world_pos: Vector2, min_spacing: float) -> bool:
+	for child: Node in _crystals_layer.get_children():
+		if child is StarCrystal and (child as StarCrystal).is_alive():
+			if (child as StarCrystal).global_position.distance_to(world_pos) < min_spacing:
+				return true
+	return false
+
+
+func _step_auto_fire_laser(delta: float) -> void:
+	if _mining_rig == null:
+		return
+	var rig_pos: Vector2 = _mining_rig.global_position
+	var max_range: float = _mining_rig.base_laser_range
+	var nearest: StarCrystal = null
+	var nearest_dist: float = max_range
+
+	for child: Node in _crystals_layer.get_children():
+		if child is StarCrystal:
+			var crystal := child as StarCrystal
+			if not crystal.is_alive():
+				continue
+			var dist: float = rig_pos.distance_to(crystal.global_position)
+			if dist <= nearest_dist:
+				nearest_dist = dist
+				nearest = crystal
+
+	if nearest != null:
+		_mining_rig.update_laser_beam(true, nearest.global_position)
+		nearest.apply_damage(_mining_rig.base_laser_dps * delta)
+	else:
+		_mining_rig.update_laser_beam(false)
+
+
+func _step_star_shards(delta: float) -> void:
+	if _mining_rig == null:
+		return
+	var rig_pos: Vector2 = _mining_rig.global_position
+	var magnet_radius: float = _mining_rig.base_magnet_radius
+	var pickup_radius: float = _mining_rig.pickup_radius
+	for child: Node in _shards_layer.get_children():
+		if child is StarShardPickup:
+			(child as StarShardPickup).step_pickup(delta, rig_pos, magnet_radius, pickup_radius)
+
+
+func _on_crystal_shattered(world_pos: Vector2, shard_count: int) -> void:
+	_crystals_shattered += 1
+	var count: int = maxi(1, shard_count)
+	for i: int in range(count):
+		var shard := STAR_SHARD_PICKUP_SCENE.instantiate() as StarShardPickup
+		shard.position = _shards_layer.to_local(world_pos)
+		var base_angle: float = (TAU * float(i)) / float(count)
+		var scatter_angle: float = base_angle + _rng.randf_range(-0.35, 0.35)
+		var scatter_speed: float = _rng.randf_range(90.0, 175.0)
+		shard.launch(Vector2.RIGHT.rotated(scatter_angle) * scatter_speed)
+		shard.collected.connect(_on_shard_collected)
+		_shards_layer.add_child(shard)
+
+
+func _on_shard_collected(amount: int) -> void:
+	add_star_shards(amount)
+
+
+func _update_parallax() -> void:
+	if _mining_rig == null or _backdrop == null:
+		return
+	_backdrop.update_parallax(_mining_rig.global_position - arena_bounds.get_center())
+
+
+func _update_bounds_outline() -> void:
+	if _bounds_outline == null:
+		return
+	var r: Rect2 = arena_bounds
+	_bounds_outline.default_color = Color(0.22, 0.68, 0.86, 0.22)
+	_bounds_outline.width = 2.0
+	_bounds_outline.closed = true
+	_bounds_outline.points = PackedVector2Array([
+		r.position,
+		Vector2(r.end.x, r.position.y),
+		r.end,
+		Vector2(r.position.x, r.end.y),
+	])
