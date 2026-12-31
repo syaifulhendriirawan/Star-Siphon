@@ -9,20 +9,29 @@ signal strike_fire_requested()
 signal turbo_toggled(enabled: bool)
 signal strike_impact_applied(target_restoration: float, target_depletion: float)
 signal strike_sequence_finished()
-signal vacuum_silence_changed(active: bool)
 
 const HOLD_CHARGE_NORMAL_SEC: float = 0.45
 const HOLD_CHARGE_TURBO_SEC: float = 0.20
+const ORBITAL_STAGE_TOP_GAP: float = 6.0
+const ORBITAL_CANNON_PLANET_GAP: float = 8.0
+const ORBITAL_STAGE_BOTTOM_GAP: float = 6.0
+const ORBITAL_BEAM_MIN_WIDTH: float = 32.0
+const ORBITAL_BEAM_MAX_WIDTH: float = 72.0
+const DEFAULT_STRIKE_ORIGIN_UV: Vector2 = Vector2(0.5, 0.36)
 
 @onready var _presenter: OrbitalStrikePresenter = $OrbitalStrikePresenter
-@onready var _backdrop_base: ColorRect = $BackdropBase
 @onready var _nebula_rect: ColorRect = %NebulaDepletionRect
 @onready var _world_pivot: Control = %WorldPivot
+@onready var _planet_stage: Control = %PlanetStage
 @onready var _planet_rect: ColorRect = %PlanetRect
+@onready var _cannon_anchor: Control = %CannonAnchor
+@onready var _emitter_core: ColorRect = %EmitterCore
 @onready var _beam_visual: Control = %BeamVisual
 @onready var _charge_particles: CPUParticles2D = %ChargeParticles
 @onready var _impact_flash: ColorRect = %ImpactFlash
 @onready var _station_root: Control = $StationRoot
+@onready var _top_margin: MarginContainer = %TopMargin
+@onready var _bottom_margin: MarginContainer = %BottomMargin
 @onready var _aether_label: Label = %AetherLabel
 @onready var _receipt_label: Label = %ReceiptLabel
 @onready var _progress_label: Label = %ProgressLabel
@@ -47,22 +56,26 @@ var _fired_this_hold: bool = false
 
 
 func _ready() -> void:
-	var built: Dictionary = ScifiTheme.build_hud_theme()
-	_station_root.theme = built["theme"] as Theme
+	var built: ScifiTheme.ThemeBundle = ScifiTheme.build_hud_theme()
+	_station_root.theme = built.theme
 	_launch_run_button.pressed.connect(_on_launch_run_pressed)
 	_turbo_toggle_button.toggled.connect(_on_turbo_toggled)
 	_fire_beam_button.button_down.connect(_on_fire_button_down)
 	_fire_beam_button.button_up.connect(_on_fire_button_up)
 	_fire_beam_button.mouse_exited.connect(_on_fire_button_mouse_exited)
+	_station_root.resized.connect(_layout_orbital_rig)
+	_top_margin.resized.connect(_layout_orbital_rig)
+	_bottom_margin.resized.connect(_layout_orbital_rig)
+	_planet_rect.resized.connect(_align_cannon_and_beam_to_planet)
 	var planet_mat: ShaderMaterial = _planet_rect.material as ShaderMaterial if _planet_rect != null else null
 	var nebula_mat: ShaderMaterial = _nebula_rect.material as ShaderMaterial if _nebula_rect != null else null
 	if _presenter != null:
 		_presenter.setup(_world_pivot, _impact_flash, _beam_visual, _charge_particles, planet_mat, nebula_mat)
 		_presenter.impact_applied.connect(_on_presenter_impact_applied)
 		_presenter.strike_finished.connect(_on_presenter_strike_finished)
-		_presenter.vacuum_silence_changed.connect(_on_presenter_vacuum_silence_changed)
 	_update_charge_ui()
 	_update_strikes_ui()
+	call_deferred("_layout_orbital_rig")
 	hide_station()
 
 
@@ -78,58 +91,119 @@ func _input(event: InputEvent) -> void:
 		var touch := event as InputEventScreenTouch
 		if touch.pressed:
 			if _can_charge_fire() and _fire_beam_button != null and _fire_beam_button.get_global_rect().has_point(touch.position):
+				if not _is_holding_fire():
+					_fired_this_hold = false
 				_fire_touch_indices[touch.index] = true
-				_fired_this_hold = false
-				var vp: Viewport = get_viewport()
-				if vp != null:
-					vp.set_input_as_handled()
+				_mark_input_handled()
 		elif _fire_touch_indices.has(touch.index):
 			_fire_touch_indices.erase(touch.index)
 			if touch.index == 0:
 				_fire_button_down = false
 			if not _is_holding_fire():
+				_fired_this_hold = false
 				_reset_charge()
-			var vp: Viewport = get_viewport()
-			if vp != null:
-				vp.set_input_as_handled()
+			_mark_input_handled()
+	elif event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if _fire_touch_indices.has(drag.index):
+			if _fire_beam_button == null or not _fire_beam_button.get_global_rect().has_point(drag.position):
+				_fire_touch_indices.erase(drag.index)
+				if drag.index == 0:
+					_fire_button_down = false
+				if not _is_holding_fire():
+					_fired_this_hold = false
+					_reset_charge()
+				_mark_input_handled()
+
+
+func open_station(
+	aether_energy: int,
+	result: SiphonRunResult,
+	aether_gained: int,
+	paused: bool,
+	strike_cost: int,
+	strikes_fired: int,
+	turbo_unlocked: bool,
+	turbo_enabled: bool,
+	restoration: float,
+	depletion: float,
+	strike_affordable: bool
+) -> void:
+	_is_visible_state = true
+	visible = true
+	_is_paused = paused
+	_strike_cost = maxi(1, strike_cost)
+	_strikes_fired = maxi(0, strikes_fired)
+	_turbo_unlocked = turbo_unlocked
+	_turbo_enabled = turbo_unlocked and turbo_enabled
+	_strike_affordable = strike_affordable
+	if not strike_affordable or paused:
+		_reset_charge()
+	if _presenter != null:
+		_presenter.set_paused(paused)
+		_presenter.set_active(true)
+	set_aether_energy(aether_energy)
+	set_last_run_receipt(result, aether_gained)
+	set_progress_readout(restoration, depletion)
+	_update_charge_ui()
+	_update_strikes_ui()
+	_layout_orbital_rig()
+	_sync_controls()
+	if paused:
+		_release_station_focus()
+	else:
+		_focus_primary_button()
 
 
 func show_station(aether_energy: int, result: SiphonRunResult, aether_gained: int) -> void:
 	_is_visible_state = true
 	visible = true
+	if _presenter != null:
+		_presenter.set_active(true)
 	set_aether_energy(aether_energy)
 	set_last_run_receipt(result, aether_gained)
+	_layout_orbital_rig()
 	_sync_controls()
+	_focus_primary_button()
 
 
 func hide_station() -> void:
 	_is_visible_state = false
 	_is_striking = false
 	visible = false
+	_fired_this_hold = false
 	_reset_charge()
 	if _presenter != null:
 		_presenter.cancel_strike()
+		_presenter.set_active(false)
 	_release_station_focus()
 	_sync_controls()
 
 
 func set_paused(paused: bool) -> void:
+	var was_paused: bool = _is_paused
 	_is_paused = paused
 	if _presenter != null:
 		_presenter.set_paused(paused)
 	if paused:
+		_fired_this_hold = false
 		_reset_charge()
 		_release_station_focus()
 	_sync_controls()
+	if was_paused and not paused and _is_visible_state and not _is_striking:
+		_focus_primary_button()
 
 
 func set_fire_button_held(held: bool) -> void:
 	if held and _can_charge_fire():
+		if not _is_holding_fire():
+			_fired_this_hold = false
 		_fire_button_down = true
-		_fired_this_hold = false
 	else:
 		_fire_button_down = false
-		_reset_charge()
+		if not _is_holding_fire():
+			_fired_this_hold = false
+			_reset_charge()
 
 
 func step_charge(dt: float) -> void:
@@ -171,7 +245,9 @@ func play_orbital_strike(
 	if _presenter == null:
 		return false
 	_is_striking = true
+	_layout_orbital_rig()
 	_sync_controls()
+	_presenter.set_active(true)
 	var started: bool = _presenter.start_strike(
 		from_restoration,
 		from_depletion,
@@ -201,7 +277,7 @@ func set_last_run_receipt(result: SiphonRunResult, aether_gained: int) -> void:
 		_receipt_label.text = "READY | +0 Aether"
 		return
 	var reason_short: String = _format_end_reason_short(result.end_reason)
-	_receipt_label.text = "%s | +%d -> +%d AE" % [
+	_receipt_label.text = "%s | +%d -> +%d Aether" % [
 		reason_short,
 		maxi(0, result.star_shards_collected),
 		maxi(0, aether_gained),
@@ -269,8 +345,98 @@ func get_launch_run_button() -> Button:
 	return _launch_run_button
 
 
-func get_backdrop_base() -> ColorRect:
-	return _backdrop_base
+func _layout_orbital_rig() -> void:
+	if _world_pivot == null or _planet_stage == null or _top_margin == null or _bottom_margin == null:
+		return
+	var pivot_size: Vector2 = _world_pivot.size
+	if pivot_size.x <= 0.0 or pivot_size.y <= 0.0:
+		return
+	var top_end: float = maxf(_top_margin.position.y + _top_margin.size.y, _top_margin.get_combined_minimum_size().y)
+	var bot_height: float = maxf(_bottom_margin.size.y, _bottom_margin.get_combined_minimum_size().y)
+	var bot_start: float = minf(_bottom_margin.position.y, pivot_size.y - bot_height)
+	var cannon_h: float = _cannon_anchor.size.y if (_cannon_anchor != null and _cannon_anchor.size.y > 0.0) else 44.0
+
+	var stage_top: float = top_end + ORBITAL_STAGE_TOP_GAP + cannon_h + ORBITAL_CANNON_PLANET_GAP
+	var stage_bottom: float = bot_start - ORBITAL_STAGE_BOTTOM_GAP
+	var stage_height: float = maxf(140.0, stage_bottom - stage_top)
+	_planet_stage.anchor_left = 0.0
+	_planet_stage.anchor_right = 1.0
+	_planet_stage.anchor_top = 0.0
+	_planet_stage.anchor_bottom = 0.0
+	_planet_stage.position = Vector2(0.0, stage_top)
+	_planet_stage.size = Vector2(pivot_size.x, stage_height)
+
+	var side: float = minf(pivot_size.x, stage_height)
+	var expected_planet_rect := Rect2(
+		Vector2((pivot_size.x - side) * 0.5, stage_top + (stage_height - side) * 0.5),
+		Vector2(side, side)
+	)
+	_position_cannon_and_beam(expected_planet_rect)
+
+
+func _align_cannon_and_beam_to_planet() -> void:
+	if _planet_rect == null or _world_pivot == null:
+		return
+	if _planet_rect.size.x <= 0.0 or _planet_rect.size.y <= 0.0:
+		return
+	var offset: Vector2 = Vector2.ZERO
+	var cur: Node = _planet_rect
+	while cur != null and cur != _world_pivot:
+		if cur is Control:
+			offset += (cur as Control).position
+		cur = cur.get_parent()
+	_position_cannon_and_beam(Rect2(offset, _planet_rect.size))
+
+
+func _position_cannon_and_beam(planet_local: Rect2) -> void:
+	if _cannon_anchor == null or _beam_visual == null:
+		return
+	var origin_uv: Vector2 = DEFAULT_STRIKE_ORIGIN_UV
+	var planet_mat := _planet_rect.material as ShaderMaterial if _planet_rect != null else null
+	if planet_mat != null:
+		var uv_val: Variant = planet_mat.get_shader_parameter("strike_origin_uv")
+		if uv_val is Vector2:
+			origin_uv = uv_val as Vector2
+	var target_pt: Vector2 = planet_local.position + planet_local.size * origin_uv
+
+	var cannon_w: float = _cannon_anchor.size.x if _cannon_anchor.size.x > 0.0 else 160.0
+	var cannon_h: float = _cannon_anchor.size.y if _cannon_anchor.size.y > 0.0 else 44.0
+	var cannon_x: float = target_pt.x - cannon_w * 0.5
+	var cannon_y: float = planet_local.position.y - ORBITAL_CANNON_PLANET_GAP - cannon_h
+	_cannon_anchor.position = Vector2(cannon_x, cannon_y)
+
+	var emitter_x: float = cannon_w * 0.5
+	var emitter_end_y: float = cannon_h
+	if _emitter_core != null:
+		emitter_x = _emitter_core.position.x + _emitter_core.size.x * 0.5
+		emitter_end_y = _emitter_core.position.y + _emitter_core.size.y
+	if _charge_particles != null:
+		_charge_particles.position = Vector2(emitter_x, emitter_end_y)
+
+	var nozzle_pt := Vector2(cannon_x + emitter_x, cannon_y + emitter_end_y)
+	var beam_w: float = clampf(planet_local.size.x * 0.14, ORBITAL_BEAM_MIN_WIDTH, ORBITAL_BEAM_MAX_WIDTH)
+	var beam_h: float = maxf(1.0, target_pt.y - nozzle_pt.y)
+	_beam_visual.anchor_left = 0.0
+	_beam_visual.anchor_right = 0.0
+	_beam_visual.anchor_top = 0.0
+	_beam_visual.anchor_bottom = 0.0
+	_beam_visual.position = Vector2(nozzle_pt.x - beam_w * 0.5, nozzle_pt.y)
+	_beam_visual.size = Vector2(beam_w, beam_h)
+
+
+func _focus_primary_button() -> void:
+	var active: bool = _is_visible_state and not _is_paused and not _is_striking
+	if not active or not is_inside_tree():
+		return
+	var target_btn: Button = _fire_beam_button if _strike_affordable else _launch_run_button
+	if target_btn != null and not target_btn.disabled:
+		target_btn.grab_focus()
+
+
+func _mark_input_handled() -> void:
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		vp.set_input_as_handled()
 
 
 func _sync_controls() -> void:
@@ -291,11 +457,7 @@ func _sync_controls() -> void:
 		_launch_run_button.disabled = not active
 		if not active:
 			_launch_run_button.release_focus()
-	if active:
-		var target_btn: Button = _fire_beam_button if fire_enabled else _launch_run_button
-		if target_btn != null and is_inside_tree():
-			target_btn.grab_focus()
-	else:
+	if not active:
 		_release_station_focus()
 
 
@@ -339,19 +501,21 @@ func _update_strikes_ui() -> void:
 func _on_fire_button_down() -> void:
 	if not _can_charge_fire():
 		return
+	if not _is_holding_fire():
+		_fired_this_hold = false
 	_fire_button_down = true
-	_fired_this_hold = false
 
 
 func _on_fire_button_up() -> void:
 	_fire_button_down = false
-	_fired_this_hold = false
-	if _fire_touch_indices.is_empty():
+	if not _is_holding_fire():
+		_fired_this_hold = false
 		_reset_charge()
 
 
 func _on_fire_button_mouse_exited() -> void:
 	if _fire_button_down and _fire_touch_indices.is_empty():
+		_fired_this_hold = false
 		_reset_charge()
 
 
@@ -372,11 +536,8 @@ func _on_presenter_impact_applied(target_restoration: float, target_depletion: f
 func _on_presenter_strike_finished() -> void:
 	_is_striking = false
 	_sync_controls()
+	_focus_primary_button()
 	strike_sequence_finished.emit()
-
-
-func _on_presenter_vacuum_silence_changed(active: bool) -> void:
-	vacuum_silence_changed.emit(active)
 
 
 func _release_station_focus() -> void:
@@ -389,7 +550,7 @@ func _release_station_focus() -> void:
 
 
 func _on_launch_run_pressed() -> void:
-	if _is_paused or not _is_visible_state:
+	if _is_paused or not _is_visible_state or _is_striking:
 		return
 	launch_run_requested.emit()
 

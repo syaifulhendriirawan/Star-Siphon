@@ -9,9 +9,6 @@ enum State {
 	SIPHON_RUN,
 	STATION_HUB,
 	ORBITAL_STRIKE,
-	PERK_DRAFT,
-	BLACKOUT,
-	ACT1_COMPLETE,
 }
 
 signal state_changed(new_state: State)
@@ -47,8 +44,6 @@ var _strikes_fired_count: int = 0
 var _turbo_strike_unlocked: bool = false
 var _turbo_strike_enabled: bool = false
 var _pending_strike_energy: int = 0
-var _pending_target_restoration: float = 0.0
-var _pending_target_depletion: float = 0.0
 var _pending_strike_committed: bool = false
 var _game_ready_notified: bool = false
 var _gameplay_session_notified: bool = false
@@ -69,6 +64,8 @@ func _exit_tree() -> void:
 
 
 func start_siphon_run(duration_override: float = -1.0) -> void:
+	if _state == State.ORBITAL_STRIKE or _platform_paused:
+		return
 	_notify_game_ready_once()
 	_sync_device_type()
 	_set_state(State.SIPHON_RUN)
@@ -106,34 +103,28 @@ func fire_orbital_strike(energy_amount: int = -1) -> bool:
 		return false
 	_aether_energy -= spend
 	aether_energy_changed.emit(_aether_energy)
+	var projected: Vector2 = _compute_projected_world_state(spend)
 	_pending_strike_energy = spend
-	_pending_target_restoration = clampf(
-		_planet_restoration + float(spend) * restoration_per_aether,
-		0.0,
-		1.0
-	)
-	_pending_target_depletion = clampf(
-		_nebula_depletion + float(spend) * depletion_per_aether,
-		0.0,
-		1.0
-	)
 	_pending_strike_committed = false
 	if _station_hub != null:
 		_station_hub.set_aether_energy(_aether_energy)
-		_station_hub.set_strike_affordable(can_afford_orbital_strike())
 		_set_state(State.ORBITAL_STRIKE)
 		var started: bool = _station_hub.play_orbital_strike(
 			_planet_restoration,
 			_nebula_depletion,
-			_pending_target_restoration,
-			_pending_target_depletion,
+			projected.x,
+			projected.y,
 			is_turbo_strike_enabled()
 		)
 		if not started:
-			_commit_orbital_strike(_pending_strike_energy)
+			_commit_orbital_strike(spend, projected.x, projected.y)
+			_pending_strike_energy = 0
+			_pending_strike_committed = false
 			_set_state(State.STATION_HUB)
 		return true
-	_commit_orbital_strike(spend)
+	_commit_orbital_strike(spend, projected.x, projected.y)
+	_pending_strike_energy = 0
+	_pending_strike_committed = false
 	return true
 
 
@@ -158,6 +149,8 @@ func is_turbo_strike_enabled() -> bool:
 
 
 func set_turbo_strike_enabled(enabled: bool) -> void:
+	if _state == State.ORBITAL_STRIKE or _platform_paused:
+		return
 	if not _turbo_strike_unlocked:
 		_turbo_strike_enabled = false
 		return
@@ -323,28 +316,38 @@ func _on_arena_run_finished(result: SiphonRunResult) -> void:
 	_hud.show_station_mode()
 	_set_state(State.STATION_HUB)
 	if _station_hub != null:
-		_station_hub.set_paused(_platform_paused)
-		_station_hub.set_strike_cost(get_orbital_strike_cost())
-		_station_hub.set_strikes_state(_strikes_fired_count, _turbo_strike_unlocked, is_turbo_strike_enabled())
-		_station_hub.set_progress_readout(_planet_restoration, _nebula_depletion)
-		_station_hub.set_strike_affordable(can_afford_orbital_strike())
-		_station_hub.show_station(_aether_energy, result, gained)
+		_station_hub.open_station(
+			_aether_energy,
+			result,
+			gained,
+			_platform_paused,
+			get_orbital_strike_cost(),
+			_strikes_fired_count,
+			_turbo_strike_unlocked,
+			is_turbo_strike_enabled(),
+			_planet_restoration,
+			_nebula_depletion,
+			can_afford_orbital_strike()
+		)
 	_notify_gameplay_stop_if_needed()
 	aether_energy_changed.emit(_aether_energy)
 	run_completed.emit(result)
 
 
-func _commit_orbital_strike(energy_spent: int) -> void:
-	_planet_restoration = clampf(
-		_planet_restoration + float(energy_spent) * restoration_per_aether,
-		0.0,
-		1.0
+func _compute_projected_world_state(energy_spent: int) -> Vector2:
+	return Vector2(
+		clampf(_planet_restoration + float(energy_spent) * restoration_per_aether, 0.0, 1.0),
+		clampf(_nebula_depletion + float(energy_spent) * depletion_per_aether, 0.0, 1.0)
 	)
-	_nebula_depletion = clampf(
-		_nebula_depletion + float(energy_spent) * depletion_per_aether,
-		0.0,
-		1.0
-	)
+
+
+func _commit_orbital_strike(
+	energy_spent: int,
+	target_restoration: float,
+	target_depletion: float
+) -> void:
+	_planet_restoration = clampf(target_restoration, 0.0, 1.0)
+	_nebula_depletion = clampf(target_depletion, 0.0, 1.0)
 	_strikes_fired_count += 1
 	if _strikes_fired_count >= TURBO_UNLOCK_STRIKE_COUNT:
 		_turbo_strike_unlocked = true
@@ -364,17 +367,18 @@ func _commit_orbital_strike(energy_spent: int) -> void:
 	)
 
 
-func _on_station_strike_impact_applied(_target_restoration: float, _target_depletion: float) -> void:
+func _on_station_strike_impact_applied(target_restoration: float, target_depletion: float) -> void:
 	if _pending_strike_committed or _pending_strike_energy <= 0:
 		return
 	_pending_strike_committed = true
-	_commit_orbital_strike(_pending_strike_energy)
+	_commit_orbital_strike(_pending_strike_energy, target_restoration, target_depletion)
 
 
 func _on_station_strike_finished() -> void:
 	if _pending_strike_energy > 0 and not _pending_strike_committed:
+		var projected: Vector2 = _compute_projected_world_state(_pending_strike_energy)
 		_pending_strike_committed = true
-		_commit_orbital_strike(_pending_strike_energy)
+		_commit_orbital_strike(_pending_strike_energy, projected.x, projected.y)
 	_pending_strike_energy = 0
 	_pending_strike_committed = false
 	if _state == State.ORBITAL_STRIKE:

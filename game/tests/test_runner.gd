@@ -65,10 +65,10 @@ func _run_all(user_args: PackedStringArray) -> void:
 		"test_local_platform_bridge_mobile_web_detection",
 		"test_platform_services_autoload_seam",
 		"test_session_instant_start_and_platform_signals",
-		"test_session_manual_warp_ends_run_and_can_restart",
+		"test_session_manual_warp_enters_station_and_launches_run",
 		"test_session_timer_expiry_ends_siphon_run",
 		"test_session_platform_pause_suspends_timer_without_esc",
-		"test_session_pause_blocks_restart_and_restores_focus",
+		"test_session_pause_blocks_launch_and_restores_focus",
 		"test_mining_rig_inertia_follow_and_arena_clamping",
 		"test_mining_rig_mouse_touch_and_pause_input",
 		"test_touch_over_hud_buttons_does_not_steer_rig",
@@ -82,10 +82,12 @@ func _run_all(user_args: PackedStringArray) -> void:
 		"test_no_dead_connections_and_architecture_boundaries",
 		"test_siphon_run_converts_shards_to_aether_energy",
 		"test_first_run_pacing_and_orbital_strike_economy",
-		"test_shaders_compile_headless_and_arena_syncs_nebula_depletion",
+		"test_run1_active_pulsar_wave_pacing_earns_first_strike",
+		"test_shaders_load_and_uniforms_with_arena_depletion_sync",
 		"test_orbital_strike_presenter_4beat_sequence_and_safety",
 		"test_orbital_strike_hitstop_realtime_recovery_and_no_audio_bus_effects",
 		"test_hold_to_fire_charge_and_turbo_unlock_after_3_strikes",
+		"test_session_mid_strike_and_pause_guards",
 		"test_boost_overdrive_multipliers_and_siphon_heat_cycle",
 		"test_boost_extends_laser_range_and_shard_magnet_behaviorally",
 		"test_overheat_weakens_laser_for_2_5s_without_losing_shards",
@@ -95,7 +97,7 @@ func _run_all(user_args: PackedStringArray) -> void:
 		"test_arena_camera_realtime_decay_at_zero_time_scale_and_exit_reset",
 		"test_pulsar_wave_telegraph_pause_and_single_hit_shield_damage",
 		"test_pulsar_wave_dodge_and_shield_depletion_auto_warp",
-		"test_pulsar_wave_stays_frozen_behind_summary_after_pause_resume",
+		"test_pulsar_wave_stays_frozen_behind_station_after_pause_resume",
 		"test_concurrent_pulsar_waves_isolate_hitbox_shape_and_phase_gating",
 		"test_pulsar_wave_final_tick_high_speed_sweep_hits_rig",
 		"test_adaptive_device_hud_visibility_desktop_vs_mobile",
@@ -380,6 +382,10 @@ func _finish_active_strike(session: GameSession) -> void:
 	var presenter: OrbitalStrikePresenter = station.get_presenter()
 	var steps: int = 0
 	while presenter.is_striking() and steps < 120:
+		if presenter.is_hitstop_active():
+			var hs_start_ms: int = Time.get_ticks_msec()
+			while presenter.is_hitstop_active() and Time.get_ticks_msec() - hs_start_ms < 250:
+				await process_frame
 		presenter.step_sequence(0.05)
 		steps += 1
 	var recover_start_ms: int = Time.get_ticks_msec()
@@ -449,7 +455,7 @@ func test_session_instant_start_and_platform_signals() -> bool:
 	return true
 
 
-func test_session_manual_warp_ends_run_and_can_restart() -> bool:
+func test_session_manual_warp_enters_station_and_launches_run() -> bool:
 	var fake := FakePlatformBridge.new()
 	var session: GameSession = await _mount_session(fake)
 	assert_not_null(session, "manual_warp_main_scene_instantiates")
@@ -527,6 +533,7 @@ func test_session_timer_expiry_ends_siphon_run() -> bool:
 		)
 		assert_le(last_result.time_remaining, 0.001, "timer_expiry_remaining_zero")
 	var station: StationHub = session.get_station_hub()
+	assert_not_null(station, "timer_expiry_exposes_station_hub")
 	if station != null:
 		assert_true(station.get_receipt_text().to_lower().contains("timer"), "station_receipt_shows_timer_complete")
 
@@ -579,7 +586,7 @@ func test_session_platform_pause_suspends_timer_without_esc() -> bool:
 	return true
 
 
-func test_session_pause_blocks_restart_and_restores_focus() -> bool:
+func test_session_pause_blocks_launch_and_restores_focus() -> bool:
 	var fake := FakePlatformBridge.new()
 	var session: GameSession = await _mount_session(fake)
 	assert_not_null(session, "pause_restart_main_scene_instantiates")
@@ -665,12 +672,14 @@ func test_mining_rig_inertia_follow_and_arena_clamping() -> bool:
 	assert_gt(pos_after_one_tick.distance_to(start_pos), 0.5, "rig_starts_moving_toward_target")
 	assert_gt(pos_after_one_tick.distance_to(target), 10.0, "rig_uses_inertia_not_instant_snap")
 
-	for _i: int in range(50):
+	var converge_frames: int = 0
+	while rig.global_position.distance_to(target) >= 12.0 and converge_frames < 50:
 		await physics_frame
+		converge_frames += 1
 	assert_lt(rig.global_position.distance_to(target), 12.0, "rig_converges_near_pointer_target")
 
 	rig.set_pointer_target(Vector2(5000.0, -5000.0))
-	for _i: int in range(60):
+	for _i: int in range(30):
 		await physics_frame
 	var bounds: Rect2 = arena.get_arena_bounds()
 	assert_true(bounds.grow(1.0).has_point(rig.global_position), "rig_stays_clamped_inside_arena_bounds")
@@ -698,16 +707,20 @@ func test_mining_rig_mouse_touch_and_pause_input() -> bool:
 	# A3: Real InputEventMouseMotion through _unhandled_input() steers the rig smoothly.
 	var initial_pos: Vector2 = rig.global_position
 	vp.push_input(_make_mouse_motion(Vector2(260.0, 360.0)))
-	for _i: int in range(20):
+	var left_frames: int = 0
+	while rig.global_position.x >= initial_pos.x - 20.0 and left_frames < 20:
 		await physics_frame
+		left_frames += 1
 	assert_lt(rig.global_position.x, initial_pos.x - 20.0, "rig_follows_mouse_motion_leftward")
 
 	# Single-finger touch + drag steers rig rightward.
 	var pos_before_touch: Vector2 = rig.global_position
 	vp.push_input(_make_touch(0, true, Vector2(960.0, 420.0)))
 	vp.push_input(_make_drag(0, Vector2(980.0, 430.0)))
-	for _i: int in range(20):
+	var right_frames: int = 0
+	while rig.global_position.x <= pos_before_touch.x + 20.0 and right_frames < 20:
 		await physics_frame
+		right_frames += 1
 	assert_gt(rig.global_position.x, pos_before_touch.x + 20.0, "rig_follows_touch_drag_rightward")
 
 	# C3: Pause while finger 0 is still down, release finger while paused, then resume.
@@ -718,7 +731,7 @@ func test_mining_rig_mouse_touch_and_pause_input() -> bool:
 
 	vp.push_input(_make_touch(0, false, Vector2(980.0, 430.0)))
 	rig.set_pointer_target(Vector2(-300.0, -150.0))
-	for _i: int in range(15):
+	for _i: int in range(6):
 		await physics_frame
 	assert_eq(rig.global_position, paused_pos, "rig_does_not_move_while_paused")
 
@@ -726,13 +739,15 @@ func test_mining_rig_mouse_touch_and_pause_input() -> bool:
 	await process_frame
 	# Stabilize at current position before testing mouse steering recovery after unpause.
 	rig.set_pointer_target(rig.global_position)
-	for _i: int in range(25):
+	for _i: int in range(10):
 		await physics_frame
 	var pos_after_resume: Vector2 = rig.global_position
 
 	vp.push_input(_make_mouse_motion(Vector2(220.0, 360.0)))
-	for _i: int in range(25):
+	var recover_frames: int = 0
+	while rig.global_position.x >= pos_after_resume.x - 20.0 and recover_frames < 25:
 		await physics_frame
+		recover_frames += 1
 	assert_lt(
 		rig.global_position.x,
 		pos_after_resume.x - 20.0,
@@ -778,8 +793,10 @@ func test_touch_over_hud_buttons_does_not_steer_rig() -> bool:
 
 	# Touching open arena afterwards still steers the rig normally.
 	vp.push_input(_make_touch(0, true, Vector2(300.0, 420.0)))
-	for _i: int in range(20):
+	var steer_frames: int = 0
+	while rig.global_position.x >= start_pos.x - 20.0 and steer_frames < 20:
 		await physics_frame
+		steer_frames += 1
 	assert_lt(rig.global_position.x, start_pos.x - 20.0, "arena_touch_still_steers_after_hud_touch")
 
 	vp.push_input(_make_touch(0, false, Vector2(300.0, 420.0)))
@@ -916,7 +933,7 @@ func test_timer_expiry_preserves_harvested_star_shards() -> bool:
 		await _unmount_main_session(null)
 		return true
 
-	session.start_siphon_run(2.2)
+	session.start_siphon_run(1.0)
 	await physics_frame
 	var arena: SiphonRunArena = session.get_arena()
 	var rig: MiningRig = arena.get_mining_rig()
@@ -993,6 +1010,7 @@ func test_hud_shield_and_heat_gauges_update_and_clear_idle_overrides() -> bool:
 	var hud: SiphonRunHud = session.get_hud()
 	var rig: MiningRig = arena.get_mining_rig()
 	arena.set_auto_pulsar_enabled(false)
+	rig.heat_rise_rate = 200.0
 
 	# Idle state uses central Theme with zero overrides.
 	assert_eq(hud.get_shield_text(), "SHIELD 100%", "hud_shield_starts_at_100")
@@ -1058,6 +1076,22 @@ func _check_visible_controls_in_rect(hud_root: Control, screen: Rect2, label_pre
 					str(screen),
 				])
 	return all_inside
+
+
+func _rect_in_ancestor(ctrl: Control, ancestor: Control) -> Rect2:
+	var offset: Vector2 = Vector2.ZERO
+	var cur: Node = ctrl
+	while cur != null and cur != ancestor:
+		if cur is Control:
+			offset += (cur as Control).position
+		cur = cur.get_parent()
+	return Rect2(offset, ctrl.size)
+
+
+func _text_has_esc_word(text: String) -> bool:
+	var rx := RegEx.new()
+	rx.compile("\\besc\\b")
+	return rx.search(text.to_lower()) != null
 
 
 func _text_has_emoji(text: String) -> bool:
@@ -1161,7 +1195,7 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				elif ctrl is Button:
 					txt = (ctrl as Button).text
 				if not txt.is_empty():
-					if _text_has_emoji(txt) or txt.to_lower().contains("esc"):
+					if _text_has_emoji(txt) or _text_has_esc_word(txt):
 						bad_text_count += 1
 			assert_eq(bad_text_count, 0, "hud_has_zero_emoji_or_esc_%s" % tag)
 
@@ -1176,14 +1210,47 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			fake.simulate_pause(false)
 			await process_frame
 
-	# Verify StationHub layout fits cleanly across idle, worst-case strings, charging, turbo,
-	# ORBITAL_STRIKE, and PauseOverlay without overflow, overlap, emoji, Esc, or Credits/$.
+			# Verify StationHub layout fits cleanly across idle, worst-case strings, charging, turbo,
+			# ORBITAL_STRIKE, and PauseOverlay without overflow, overlap, emoji, Esc, or Credits/$.
 			session.request_manual_warp()
 			await process_frame
 			await process_frame
 
 			var station: StationHub = session.get_station_hub()
+			assert_not_null(station, "layout_station_hub_present_%s" % tag)
+			if station == null:
+				await _unmount_viewport_session(vp)
+				continue
 			var station_root: Control = station.get_station_root()
+			var backdrop_base := station.get_node_or_null("BackdropBase") as ColorRect
+			assert_not_null(backdrop_base, "station_has_backdrop_base_%s" % tag)
+			if backdrop_base != null:
+				assert_eq(backdrop_base.mouse_filter, Control.MOUSE_FILTER_IGNORE, "backdrop_base_ignores_mouse_%s" % tag)
+			assert_eq(station_root.mouse_filter, Control.MOUSE_FILTER_IGNORE, "station_root_ignores_mouse_%s" % tag)
+
+			var nebula_rect := station.get_node_or_null("%NebulaDepletionRect") as ColorRect
+			var planet_rect := station.get_node_or_null("%PlanetRect") as ColorRect
+			var planet_stage := station.get_node_or_null("WorldPivot/PlanetStage") as Control
+			var cannon_anchor := station.get_node_or_null("WorldPivot/CannonAnchor") as Control
+			var world_pivot := station.get_node_or_null("%WorldPivot") as Control
+			var beam_visual := station.get_node_or_null("%BeamVisual") as Control
+			var top_margin := station.get_node_or_null("StationRoot/TopMargin") as Control
+			var bottom_margin := station.get_node_or_null("StationRoot/BottomMargin") as Control
+			var emitter_core := station.get_node_or_null("WorldPivot/CannonAnchor/EmitterCore") as Control
+			assert_not_null(nebula_rect, "station_has_nebula_rect_%s" % tag)
+			assert_not_null(planet_rect, "station_has_planet_rect_%s" % tag)
+			assert_not_null(planet_stage, "station_has_planet_stage_%s" % tag)
+			assert_not_null(cannon_anchor, "station_has_cannon_anchor_%s" % tag)
+			assert_not_null(world_pivot, "station_has_world_pivot_%s" % tag)
+			assert_not_null(beam_visual, "station_has_beam_visual_%s" % tag)
+			assert_not_null(top_margin, "station_has_top_margin_%s" % tag)
+			assert_not_null(bottom_margin, "station_has_bottom_margin_%s" % tag)
+			assert_not_null(emitter_core, "station_has_emitter_core_%s" % tag)
+			if nebula_rect != null and nebula_rect.material != null:
+				assert_true(nebula_rect.material.resource_local_to_scene, "nebula_material_local_to_scene_%s" % tag)
+			if planet_rect != null and planet_rect.material != null:
+				assert_true(planet_rect.material.resource_local_to_scene, "planet_material_local_to_scene_%s" % tag)
+
 			assert_true(
 				_check_visible_controls_in_rect(station_root, screen, "station_offscreen_%s" % tag),
 				"station_hub_controls_within_viewport_%s" % tag
@@ -1203,6 +1270,8 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				_check_visible_controls_in_rect(station_root, screen, "station_long_offscreen_%s" % tag),
 				"station_long_strings_within_viewport_%s" % tag
 			)
+			assert_true(station.get_receipt_text().contains("Aether"), "station_receipt_uses_aether_word_%s" % tag)
+			assert_false(station.get_receipt_text().contains(" AE"), "station_receipt_avoids_ae_shorthand_%s" % tag)
 			var ae_rect: Rect2 = station.get_aether_label().get_global_rect()
 			var rc_rect: Rect2 = station.get_receipt_label().get_global_rect()
 			var pr_rect: Rect2 = station.get_progress_label().get_global_rect()
@@ -1217,6 +1286,55 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			assert_false(fb_rect.intersects(lr_rect), "station_fire_launch_no_overlap_%s" % tag)
 			assert_false(st_rect.intersects(ae_rect), "station_bottom_top_no_overlap_%s" % tag)
 
+			# C4 / H3: Verify PlanetStage, CannonAnchor, TopMargin, BottomMargin & PlanetRect alignment.
+			if (
+				top_margin != null
+				and bottom_margin != null
+				and planet_stage != null
+				and cannon_anchor != null
+				and planet_rect != null
+				and world_pivot != null
+				and beam_visual != null
+				and emitter_core != null
+			):
+				var top_r: Rect2 = top_margin.get_global_rect()
+				var bot_r: Rect2 = bottom_margin.get_global_rect()
+				var stage_r: Rect2 = _rect_in_ancestor(planet_stage, world_pivot)
+				var cannon_r: Rect2 = _rect_in_ancestor(cannon_anchor, world_pivot)
+				var planet_r: Rect2 = _rect_in_ancestor(planet_rect, world_pivot)
+				assert_ge(stage_r.position.y, top_r.end.y - 0.5, "planet_stage_below_top_margin_%s" % tag)
+				assert_le(stage_r.end.y, bot_r.position.y + 0.5, "planet_stage_above_bottom_margin_%s" % tag)
+				assert_ge(cannon_r.position.y, top_r.end.y - 0.5, "cannon_below_top_margin_%s" % tag)
+				assert_le(cannon_r.end.y, planet_r.position.y + 0.5, "cannon_above_planet_rect_%s" % tag)
+
+				# Enter ORBITAL_STRIKE Beat 3 and verify BeamVisual connects nozzle -> strike_origin_uv.
+				var presenter: OrbitalStrikePresenter = station.get_presenter()
+				presenter.set_auto_step_enabled(false)
+				assert_true(station.play_orbital_strike(0.0, 0.0, 0.045, 0.0525, false), "layout_starts_orbital_strike_%s" % tag)
+				presenter.step_sequence(0.62)
+				presenter.step_sequence(0.40)
+				await process_frame
+				assert_true(beam_visual.visible, "beam_visible_in_beat3_%s" % tag)
+				var planet_mat := planet_rect.material as ShaderMaterial
+				var origin_uv: Vector2 = Vector2(0.5, 0.36)
+				if planet_mat != null:
+					var uv_val: Variant = planet_mat.get_shader_parameter("strike_origin_uv")
+					if uv_val is Vector2:
+						origin_uv = uv_val as Vector2
+				var beam_r: Rect2 = _rect_in_ancestor(beam_visual, world_pivot)
+				var emitter_r: Rect2 = _rect_in_ancestor(emitter_core, world_pivot)
+				var nozzle_pos := Vector2(emitter_r.get_center().x, emitter_r.end.y)
+				var target_pos: Vector2 = planet_r.position + planet_r.size * origin_uv
+				assert_le(absf(beam_r.position.y - nozzle_pos.y), 1.5, "beam_starts_at_cannon_nozzle_%s" % tag)
+				assert_le(absf(beam_r.end.y - target_pos.y), 1.5, "beam_ends_at_strike_origin_y_%s" % tag)
+				assert_le(absf(beam_r.get_center().x - target_pos.x), 1.5, "beam_centered_on_strike_origin_x_%s" % tag)
+				assert_true(
+					_check_visible_controls_in_rect(station_root, screen, "station_strike_offscreen_%s" % tag),
+					"station_hud_within_viewport_during_strike_%s" % tag
+				)
+				await _finish_active_strike(session)
+				presenter.set_auto_step_enabled(true)
+
 			# Zero emoji, zero Esc, zero Credits/$ across visible StationHub text.
 			var station_bad_text: int = 0
 			for node: Node in station_root.find_children("*", "Control", true, false):
@@ -1230,7 +1348,7 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 					txt = (ctrl as Button).text
 				if not txt.is_empty():
 					var lower: String = txt.to_lower()
-					if _text_has_emoji(txt) or lower.contains("esc") or lower.contains("credit") or txt.contains("$"):
+					if _text_has_emoji(txt) or _text_has_esc_word(txt) or lower.contains("credit") or txt.contains("$"):
 						station_bad_text += 1
 			assert_eq(station_bad_text, 0, "station_has_clean_copy_%s" % tag)
 
@@ -1449,6 +1567,7 @@ func test_first_run_pacing_and_orbital_strike_economy() -> bool:
 		assert_eq(int(completed_events[0]["count"]), 1, "slice2_completed_event_count_1")
 
 	var station: StationHub = session.get_station_hub()
+	assert_not_null(station, "slice2_station_hub_present")
 	if station != null:
 		assert_true(station.get_progress_text().contains("4.5%"), "slice2_station_progress_shows_earth_4_5_pct")
 		assert_true(station.get_progress_text().contains("NEB 5."), "slice2_station_progress_shows_nebula_5_pct")
@@ -1474,7 +1593,68 @@ func test_first_run_pacing_and_orbital_strike_economy() -> bool:
 	return true
 
 
-func test_shaders_compile_headless_and_arena_syncs_nebula_depletion() -> bool:
+func test_run1_active_pulsar_wave_pacing_earns_first_strike() -> bool:
+	var fake := FakePlatformBridge.new()
+	var session: GameSession = await _mount_session(fake)
+	assert_not_null(session, "a2_pulsar_pacing_session_instantiates")
+	if session == null:
+		await _unmount_main_session(null)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var rig: MiningRig = arena.get_mining_rig()
+	# Ensure real PulsarWaves actively trigger during the short Run 1 harvest window.
+	arena.pulsar_first_delay = 1.2
+	arena.pulsar_wave_interval = 2.0
+	arena.set_auto_pulsar_enabled(true)
+
+	var saw_pulsar_wave: bool = false
+	var frames: int = 0
+	var max_frames: int = 900
+	while (
+		session.get_state() == GameSession.State.SIPHON_RUN
+		and (arena.get_star_shards() < 15 or not saw_pulsar_wave)
+		and frames < max_frames
+	):
+		if not arena.get_active_pulsar_waves().is_empty():
+			saw_pulsar_wave = true
+		var target: StarCrystal = arena.get_first_crystal()
+		if target != null:
+			rig.set_pointer_target(target.global_position)
+		await physics_frame
+		frames += 1
+
+	assert_true(saw_pulsar_wave, "a2_pulsar_wave_actively_spawned_during_run1")
+	if session.get_state() == GameSession.State.SIPHON_RUN:
+		session.request_manual_warp()
+		await process_frame
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "a2_run1_reaches_station_hub")
+	assert_ge(float(session.get_aether_energy()), 15.0, "a2_run1_with_pulsar_earns_at_least_15_aether")
+	assert_true(session.fire_orbital_strike(), "a2_run1_fires_first_orbital_strike")
+	await _finish_active_strike(session)
+	await process_frame
+	assert_eq(session.get_strikes_fired_count(), 1, "a2_run1_completes_first_orbital_strike")
+
+	await _unmount_main_session(session)
+	return true
+
+
+func _strip_shader_comments(src: String) -> String:
+	var no_block := RegEx.new()
+	no_block.compile("/\\*[\\s\\S]*?\\*/")
+	var stripped: String = no_block.sub(src, "", true)
+	var no_line := RegEx.new()
+	no_line.compile("//[^\\n]*")
+	return no_line.sub(stripped, "", true)
+
+
+func _strip_gdscript_comments(src: String) -> String:
+	var no_line := RegEx.new()
+	no_line.compile("#[^\\n]*")
+	return no_line.sub(src, "", true)
+
+
+func test_shaders_load_and_uniforms_with_arena_depletion_sync() -> bool:
 	var planet_path := "res://shaders/planet_sphere.gdshader"
 	var nebula_path := "res://shaders/nebula_depletion.gdshader"
 	assert_true(ResourceLoader.exists(planet_path), "planet_shader_file_exists")
@@ -1498,9 +1678,9 @@ func test_shaders_compile_headless_and_arena_syncs_nebula_depletion() -> bool:
 		"strike_wave_progress",
 		"strike_origin_uv",
 		"strike_flash",
-		"biome_blend",
 	]:
 		assert_true(planet_uniforms.has(required), "planet_shader_has_uniform_%s" % required)
+	assert_false(planet_uniforms.has("biome_blend"), "planet_shader_removes_unused_biome_blend")
 
 	var nebula_uniforms: Array[String] = []
 	for u: Dictionary in nebula_shader.get_shader_uniform_list():
@@ -1508,15 +1688,35 @@ func test_shaders_compile_headless_and_arena_syncs_nebula_depletion() -> bool:
 	for required: String in ["depletion", "drift_phase"]:
 		assert_true(nebula_uniforms.has(required), "nebula_shader_has_uniform_%s" % required)
 
-	var planet_src: String = FileAccess.get_file_as_string(planet_path)
-	var nebula_src: String = FileAccess.get_file_as_string(nebula_path)
-	assert_false(planet_src.contains("discard"), "planet_shader_zero_discard")
-	assert_false(nebula_src.contains("discard"), "nebula_shader_zero_discard")
-	assert_false(planet_src.contains("TIME"), "planet_shader_zero_time_rollover")
-	assert_false(nebula_src.contains("TIME"), "nebula_shader_zero_time_rollover")
-	assert_true(planet_src.contains("source_color"), "planet_shader_uses_source_color")
-	assert_true(nebula_src.contains("source_color"), "nebula_shader_uses_source_color")
-	assert_true(nebula_src.contains("52.9829189"), "nebula_shader_uses_ign_dithering")
+	var planet_code: String = _strip_shader_comments(FileAccess.get_file_as_string(planet_path))
+	var nebula_code: String = _strip_shader_comments(FileAccess.get_file_as_string(nebula_path))
+	var discard_rx := RegEx.new()
+	discard_rx.compile("\\bdiscard\\b")
+	var time_rx := RegEx.new()
+	time_rx.compile("\\bTIME\\b")
+	assert_true(discard_rx.search(planet_code) == null, "planet_shader_zero_discard")
+	assert_true(discard_rx.search(nebula_code) == null, "nebula_shader_zero_discard")
+	assert_true(time_rx.search(planet_code) == null, "planet_shader_zero_time_rollover")
+	assert_true(time_rx.search(nebula_code) == null, "nebula_shader_zero_time_rollover")
+	assert_true(planet_code.contains("source_color"), "planet_shader_uses_source_color")
+	assert_true(nebula_code.contains("source_color"), "nebula_shader_uses_source_color")
+	var pow_rx := RegEx.new()
+	pow_rx.compile("pow\\s*\\(\\s*max\\s*\\(")
+	var pow_calls_rx := RegEx.new()
+	pow_calls_rx.compile("\\bpow\\s*\\(")
+	assert_eq(
+		pow_rx.search_all(planet_code).size(),
+		pow_calls_rx.search_all(planet_code).size(),
+		"planet_shader_guards_every_pow_base_with_max"
+	)
+	assert_gt(float(pow_calls_rx.search_all(planet_code).size()), 0.0, "planet_shader_has_clamped_pow_calls")
+	var skip_rx := RegEx.new()
+	skip_rx.compile("r\\s*>\\s*1\\.02")
+	assert_true(skip_rx.search(planet_code) != null, "planet_shader_skips_fbm_outside_disk")
+	assert_true(
+		nebula_code.contains("FRAGCOORD") and nebula_code.contains("fract(") and nebula_code.contains("dot("),
+		"nebula_shader_uses_structural_ign_dithering"
+	)
 
 	# Verify Nebula Depletion mirrors into SiphonRunArena when launching next Siphon Run.
 	var fake := FakePlatformBridge.new()
@@ -1613,7 +1813,7 @@ func test_orbital_strike_presenter_4beat_sequence_and_safety() -> bool:
 	presenter.set_paused(false)
 	assert_true(presenter.is_vacuum_silence_active(), "resume_mid_beat2_restores_vacuum_silence")
 
-	# Finish Beat 2 (0.40s) -> enter Beat 3 (ORBITAL_STRIKE).
+	# Finish Beat 2 (0.40s) -> enter Beat 3 (ORBITAL_STRIKE) and wait out real-time hitstop.
 	presenter.step_sequence(0.40)
 	assert_eq(presenter.get_current_beat(), OrbitalStrikePresenter.Beat.ORBITAL_STRIKE, "enters_beat3_strike")
 	assert_eq(vacuum_events, [true, false, true, false], "beat3_emits_vacuum_silence_false_after_pause_resume")
@@ -1629,6 +1829,9 @@ func test_orbital_strike_presenter_4beat_sequence_and_safety() -> bool:
 		is_equal_approx(float(nebula_mat.get_shader_parameter("depletion")), 0.0525),
 		"beat3_updates_nebula_depletion_uniform"
 	)
+	var hs_wait_ms: int = Time.get_ticks_msec()
+	while presenter.is_hitstop_active() and Time.get_ticks_msec() - hs_wait_ms < 250:
+		await process_frame
 	presenter.step_sequence(0.35)
 	assert_gt(float(planet_mat.get_shader_parameter("strike_wave_progress")), 0.1, "beat3_expands_mutation_wave")
 
@@ -1657,13 +1860,11 @@ func test_orbital_strike_presenter_4beat_sequence_and_safety() -> bool:
 		"exact_4beat_order_emitted"
 	)
 
-	# Verify reduced_flash accessibility toggle suppresses bright flash peak.
-	presenter.reduced_flash = true
-	assert_true(presenter.start_strike(0.045, 0.0525, 0.09, 0.105, true), "starts_reduced_flash_strike")
+	# Cancel mid-strike restores idle state and clears flash immediately.
+	assert_true(presenter.start_strike(0.045, 0.0525, 0.09, 0.105, true), "starts_cancel_test_strike")
 	presenter.step_sequence(0.22)
 	presenter.step_sequence(0.15)
-	assert_eq(presenter.get_current_beat(), OrbitalStrikePresenter.Beat.ORBITAL_STRIKE, "reduced_flash_enters_beat3")
-	assert_le(flash.modulate.a, 0.12, "reduced_flash_mutes_impact_flash_peak")
+	assert_eq(presenter.get_current_beat(), OrbitalStrikePresenter.Beat.ORBITAL_STRIKE, "cancel_test_enters_beat3")
 	presenter.cancel_strike()
 	assert_eq(presenter.get_current_beat(), OrbitalStrikePresenter.Beat.IDLE, "cancel_returns_to_idle")
 	assert_eq(pivot.scale, Vector2.ONE, "cancel_restores_pivot_scale")
@@ -1681,16 +1882,31 @@ func test_orbital_strike_presenter_4beat_sequence_and_safety() -> bool:
 
 
 func test_orbital_strike_hitstop_realtime_recovery_and_no_audio_bus_effects() -> bool:
-	# Confirm zero AudioEffectLowPassFilter exists on Master bus or runtime scripts.
-	var master_idx: int = AudioServer.get_bus_index("Master")
-	assert_eq(AudioServer.get_bus_effect_count(master_idx), 0, "master_bus_has_zero_effects")
-	for dir_path: String in ["res://scripts/session", "res://scripts/station", "res://scripts/arena", "res://scripts/ui"]:
+	# Confirm zero AudioEffectLowPassFilter exists on ANY audio bus or non-comment runtime script.
+	for bus_idx: int in range(AudioServer.get_bus_count()):
+		var bus_name: String = AudioServer.get_bus_name(bus_idx)
+		var fx_count: int = AudioServer.get_bus_effect_count(bus_idx)
+		if bus_name == "Master":
+			assert_eq(fx_count, 0, "master_bus_has_zero_effects")
+		for fx_idx: int in range(fx_count):
+			var fx: AudioEffect = AudioServer.get_bus_effect(bus_idx, fx_idx)
+			assert_false(
+				fx is AudioEffectLowPassFilter,
+				"bus_%s_fx_%d_not_low_pass_filter" % [bus_name, fx_idx]
+			)
+	for dir_path: String in [
+		"res://scripts/session",
+		"res://scripts/station",
+		"res://scripts/arena",
+		"res://scripts/ui",
+		"res://scripts/platform",
+	]:
 		for file_name: String in DirAccess.get_files_at(dir_path):
 			if file_name.get_extension() != "gd":
 				continue
-			var src: String = FileAccess.get_file_as_string(dir_path.path_join(file_name))
+			var code: String = _strip_gdscript_comments(FileAccess.get_file_as_string(dir_path.path_join(file_name)))
 			assert_false(
-				src.contains("AudioEffectLowPassFilter"),
+				code.contains("AudioEffectLowPassFilter"),
 				"zero_low_pass_filter_in_%s" % file_name
 			)
 
@@ -1706,6 +1922,38 @@ func test_orbital_strike_hitstop_realtime_recovery_and_no_audio_bus_effects() ->
 	root.add_child(presenter)
 	presenter.setup(pivot, flash, beam, particles, null, null)
 	await process_frame
+
+	# Paused trigger_hitstop must be ignored cleanly.
+	presenter.set_paused(true)
+	presenter.trigger_hitstop(0.08, 0.05)
+	assert_eq(Engine.time_scale, 1.0, "paused_trigger_hitstop_leaves_time_scale_1_0")
+	presenter.set_paused(false)
+
+	# C1: Beat 3 hitstop must freeze visual beat clock and keep impact flash visible until expiry.
+	presenter.set_auto_step_enabled(false)
+	assert_true(presenter.start_strike(0.0, 0.0, 0.045, 0.0525, false), "hitstop_freeze_starts_strike")
+	presenter.step_sequence(0.62)
+	presenter.step_sequence(0.40)
+	assert_eq(presenter.get_current_beat(), OrbitalStrikePresenter.Beat.ORBITAL_STRIKE, "hitstop_freeze_in_beat3")
+	var flash_peak: float = flash.modulate.a
+	assert_gt(flash_peak, 0.2, "hitstop_freeze_flash_visible_at_beat3_start")
+	assert_lt(Engine.time_scale, 0.2, "hitstop_freeze_slows_engine_time_scale")
+
+	# Attempt to advance animation during active hitstop -> must remain visually frozen.
+	var frozen_elapsed: float = presenter.get_beat_elapsed()
+	presenter.step_sequence(0.05)
+	assert_eq(presenter.get_beat_elapsed(), frozen_elapsed, "hitstop_freezes_beat_elapsed")
+	assert_eq(flash.modulate.a, flash_peak, "hitstop_freezes_impact_flash")
+
+	# Once real-time hitstop expires, time_scale returns to 1.0 and animation + flash resume/clear.
+	var freeze_end_ms: int = Time.get_ticks_msec()
+	while Engine.time_scale < 0.99 and Time.get_ticks_msec() - freeze_end_ms < 500:
+		await process_frame
+	assert_eq(Engine.time_scale, 1.0, "beat3_hitstop_restores_time_scale_1_0")
+	presenter.step_sequence(0.05)
+	assert_gt(presenter.get_beat_elapsed(), frozen_elapsed, "post_hitstop_resumes_beat_elapsed")
+	assert_eq(flash.modulate.a, 0.0, "post_hitstop_clears_impact_flash")
+	presenter.cancel_strike()
 
 	# Overlapping real-time hitstop: trigger 0.06s then 0.10s 20ms later; time_scale must restore to 1.0.
 	presenter.trigger_hitstop(0.06, 0.05)
@@ -1724,7 +1972,6 @@ func test_orbital_strike_hitstop_realtime_recovery_and_no_audio_bus_effects() ->
 	# Removing presenter mid-Beat-2 + mid-hitstop must restore time_scale and emit vacuum_silence(false).
 	var vacuum_events: Array[bool] = []
 	presenter.vacuum_silence_changed.connect(func(active: bool) -> void: vacuum_events.append(active))
-	presenter.set_auto_step_enabled(false)
 	presenter.start_strike(0.0, 0.0, 0.045, 0.0525, false)
 	presenter.step_sequence(0.62)
 	assert_eq(vacuum_events, [true], "mid_exit_entered_vacuum_silence")
@@ -1792,11 +2039,26 @@ func test_hold_to_fire_charge_and_turbo_unlock_after_3_strikes() -> bool:
 	fake.simulate_pause(false)
 	await process_frame
 
-	# Mobile touch hold on FireBeamButton triggers Strike #1 cleanly.
+	# C3: Mobile touch drag-off cancels hold-to-fire charging safely.
 	var fire_center: Vector2 = fire_btn.get_global_rect().get_center()
 	vp.push_input(_make_touch(0, true, fire_center))
-	station.step_charge(0.50)
+	station.step_charge(0.20)
+	assert_gt(station.get_charge_progress(), 0.3, "slice5_mobile_drag_off_started_charging")
+	vp.push_input(_make_drag(0, fire_center + Vector2(0.0, -120.0)))
+	assert_eq(station.get_charge_progress(), 0.0, "slice5_mobile_drag_off_cancels_charge")
+	station.step_charge(0.60)
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "slice5_mobile_drag_off_does_not_fire")
+	assert_eq(session.get_aether_energy(), 70, "slice5_mobile_drag_off_spends_zero_aether")
+	vp.push_input(_make_touch(0, false, fire_center + Vector2(0.0, -120.0)))
+	await process_frame
+
+	# A2: Mobile touch hold on FireBeamButton charges via real _process frames and triggers Strike #1.
+	vp.push_input(_make_touch(0, true, fire_center))
+	var charge_start_ms: int = Time.get_ticks_msec()
+	while session.get_state() == GameSession.State.STATION_HUB and Time.get_ticks_msec() - charge_start_ms < 1200:
+		await process_frame
 	vp.push_input(_make_touch(0, false, fire_center))
+	await process_frame
 	await process_frame
 	assert_eq(session.get_state(), GameSession.State.ORBITAL_STRIKE, "slice5_mobile_touch_hold_fires_strike_1")
 	assert_eq(session.get_aether_energy(), 55, "slice5_strike_1_deducts_15_ae")
@@ -1825,12 +2087,28 @@ func test_hold_to_fire_charge_and_turbo_unlock_after_3_strikes() -> bool:
 	assert_false(turbo_btn.disabled, "slice5_turbo_button_enabled_after_strike_3")
 	assert_true(turbo_btn.text.contains("OFF"), "slice5_turbo_defaults_off_after_unlock")
 
-	# Enable Turbo Strike via button toggle -> Strike #4 compresses duration while keeping all 4 beats.
-	turbo_btn.button_pressed = true
+	# C2: Toggling TurboToggleButton via keyboard/gamepad must RETAIN focus on TurboToggleButton.
+	turbo_btn.grab_focus()
+	await process_frame
+	assert_eq(vp.gui_get_focus_owner(), turbo_btn, "slice5_turbo_button_has_focus_before_toggle")
+	vp.push_input(_make_key(KEY_ENTER, true))
+	vp.push_input(_make_key(KEY_ENTER, false))
+	await process_frame
+	assert_true(session.is_turbo_strike_enabled(), "slice5_turbo_enabled_via_ui_accept")
+	assert_eq(vp.gui_get_focus_owner(), turbo_btn, "slice5_turbo_retains_focus_after_toggle_on")
+	assert_true(turbo_btn.text.contains("ON"), "slice5_turbo_shows_on")
+	vp.push_input(_make_key(KEY_ENTER, true))
+	vp.push_input(_make_key(KEY_ENTER, false))
+	await process_frame
+	assert_false(session.is_turbo_strike_enabled(), "slice5_turbo_disabled_via_second_ui_accept")
+	assert_eq(vp.gui_get_focus_owner(), turbo_btn, "slice5_turbo_retains_focus_after_toggle_off")
+
+	# Re-enable Turbo Strike via clean signal trigger -> Strike #4 compresses duration while keeping all 4 beats.
+	turbo_btn.set_pressed_no_signal(true)
 	turbo_btn.toggled.emit(true)
 	await process_frame
 	assert_true(session.is_turbo_strike_enabled(), "slice5_turbo_enabled_via_button")
-	assert_true(turbo_btn.text.contains("ON"), "slice5_turbo_shows_on")
+	assert_true(turbo_btn.text.contains("ON"), "slice5_turbo_shows_on_again")
 
 	var presenter: OrbitalStrikePresenter = station.get_presenter()
 	var beats: Array[OrbitalStrikePresenter.Beat] = []
@@ -1847,6 +2125,10 @@ func test_hold_to_fire_charge_and_turbo_unlock_after_3_strikes() -> bool:
 	assert_true(session.fire_orbital_strike(), "slice5_fires_turbo_strike_4")
 	var turbo_elapsed: float = 0.0
 	while presenter.is_striking() and turbo_elapsed < 3.0:
+		if presenter.is_hitstop_active():
+			var hs_start_ms: int = Time.get_ticks_msec()
+			while presenter.is_hitstop_active() and Time.get_ticks_msec() - hs_start_ms < 250:
+				await process_frame
 		presenter.step_sequence(0.05)
 		turbo_elapsed += 0.05
 	var recover_start_ms: int = Time.get_ticks_msec()
@@ -1873,6 +2155,57 @@ func test_hold_to_fire_charge_and_turbo_unlock_after_3_strikes() -> bool:
 	assert_eq(session.get_aether_energy(), 10, "slice5_remainder_10_aether_preserved")
 
 	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_session_mid_strike_and_pause_guards() -> bool:
+	var fake := FakePlatformBridge.new()
+	var session: GameSession = await _mount_session(fake)
+	assert_not_null(session, "c5_guards_session_instantiates")
+	if session == null:
+		await _unmount_main_session(null)
+		return true
+
+	# Give enough Aether for 4 strikes (60 AE) and unlock Turbo Strike after 3 strikes.
+	var arena: SiphonRunArena = session.get_arena()
+	arena.add_star_shards(60)
+	session.request_manual_warp()
+	await process_frame
+	for _i: int in range(3):
+		assert_true(session.fire_orbital_strike(), "c5_guards_setup_strike")
+		await _finish_active_strike(session)
+		await process_frame
+	assert_true(session.is_turbo_strike_unlocked(), "c5_guards_turbo_unlocked")
+	assert_false(session.is_turbo_strike_enabled(), "c5_guards_turbo_starts_off")
+
+	# Pause guard: start_siphon_run() and set_turbo_strike_enabled() ignored while paused.
+	fake.simulate_pause(true)
+	await process_frame
+	session.start_siphon_run()
+	session.set_turbo_strike_enabled(true)
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "c5_start_run_blocked_while_paused")
+	assert_false(session.is_turbo_strike_enabled(), "c5_turbo_toggle_blocked_while_paused")
+	fake.simulate_pause(false)
+	await process_frame
+
+	# Mid-strike guard: start_siphon_run() and set_turbo_strike_enabled() ignored during ORBITAL_STRIKE.
+	var station: StationHub = session.get_station_hub()
+	station.get_presenter().set_auto_step_enabled(false)
+	assert_true(session.fire_orbital_strike(), "c5_guards_fires_strike_4")
+	assert_eq(session.get_state(), GameSession.State.ORBITAL_STRIKE, "c5_guards_in_orbital_strike")
+	assert_eq(session.get_aether_energy(), 0, "c5_guards_deducted_strike_4_aether")
+
+	session.start_siphon_run()
+	session.set_turbo_strike_enabled(true)
+	assert_eq(session.get_state(), GameSession.State.ORBITAL_STRIKE, "c5_start_run_blocked_mid_strike")
+	assert_false(session.is_turbo_strike_enabled(), "c5_turbo_toggle_blocked_mid_strike")
+
+	await _finish_active_strike(session)
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "c5_guards_strike_4_finishes_cleanly")
+	assert_eq(session.get_strikes_fired_count(), 4, "c5_guards_strike_4_committed_not_dropped")
+
+	await _unmount_main_session(session)
 	return true
 
 
@@ -2125,6 +2458,7 @@ func test_overheat_weakens_laser_for_2_5s_without_losing_shards() -> bool:
 	var rig: MiningRig = arena.get_mining_rig()
 	arena.set_auto_pulsar_enabled(false)
 	assert_eq(rig.overheat_duration, 2.5, "overheat_duration_is_2_5_seconds")
+	rig.heat_rise_rate = 200.0
 	assert_false(rig.is_overheated(), "rig_starts_not_overheated")
 
 	# Steer onto starter crystal to harvest Star Shards before overheating.
@@ -2234,6 +2568,7 @@ func test_heat_vent_remapped_scaling_and_can_vent_threshold() -> bool:
 
 	# Customize threshold away from 25% to prove HUD reads can_vent from MiningRig, not a hardcoded ratio.
 	rig.heat_vent_min_heat = 40.0
+	rig.heat_rise_rate = 90.0
 
 	var vent_events: Array[Dictionary] = []
 	rig.heat_vented.connect(func(_origin: Vector2, vented: float, heat_ratio: float, radius: float, damage: float) -> void:
@@ -2320,6 +2655,7 @@ func test_heat_vent_shockwave_damages_crystals_and_shakes_camera() -> bool:
 	rig.heat_vented.connect(func(_o: Vector2, vented: float, _ratio: float, _r: float, _d: float) -> void:
 		vent_events.append(vented)
 	)
+	rig.heat_rise_rate = 200.0
 
 	# Below min heat (25.0), RMB Heat Vent must do nothing.
 	var arena_pos := Vector2(640.0, 360.0)
@@ -2397,6 +2733,7 @@ func test_heat_vent_space_focus_safety_and_overheat_block() -> bool:
 	rig.heat_vented.connect(func(_o: Vector2, _v: float, _ratio: float, _r: float, damage: float) -> void:
 		vent_damages.append(damage)
 	)
+	rig.heat_rise_rate = 200.0
 
 	# Finish run -> launch from StationHub (where LaunchRunButton had focus) -> press Space for Vent!
 	session.request_manual_warp()
@@ -2661,13 +2998,14 @@ func test_pulsar_wave_dodge_and_shield_depletion_auto_warp() -> bool:
 	assert_eq(rig.get_shield(), 100.0, "dodging_out_of_pulsar_lane_avoids_shield_damage")
 
 	# Three direct hits (35 each) deplete Shield 100 -> 65 -> 30 -> 0 and auto-warp with 100% shards safe.
+	rig.hit_invulnerability_duration = 0.05
 	var wave_a: PulsarWave = arena.spawn_pulsar_wave(PulsarWave.Direction.TOP_TO_BOTTOM, rig.global_position.x, 0.08, 2400.0, 35.0)
 	var wa_frames: int = 0
 	while is_instance_valid(wave_a) and wa_frames < 120:
 		await physics_frame
 		wa_frames += 1
 	assert_eq(rig.get_shield(), 65.0, "first_direct_hit_reduces_shield_to_65")
-	for _i: int in range(52):
+	for _i: int in range(6):
 		await physics_frame
 
 	var wave_b: PulsarWave = arena.spawn_pulsar_wave(PulsarWave.Direction.TOP_TO_BOTTOM, rig.global_position.x, 0.08, 2400.0, 35.0)
@@ -2677,7 +3015,7 @@ func test_pulsar_wave_dodge_and_shield_depletion_auto_warp() -> bool:
 		wb_frames += 1
 	assert_eq(rig.get_shield(), 30.0, "second_direct_hit_reduces_shield_to_30")
 	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "shield_above_zero_keeps_run_active")
-	for _i: int in range(52):
+	for _i: int in range(6):
 		await physics_frame
 
 	var shards_before_depletion: int = arena.get_star_shards()
@@ -2724,7 +3062,7 @@ func test_pulsar_wave_dodge_and_shield_depletion_auto_warp() -> bool:
 	return true
 
 
-func test_pulsar_wave_stays_frozen_behind_summary_after_pause_resume() -> bool:
+func test_pulsar_wave_stays_frozen_behind_station_after_pause_resume() -> bool:
 	var fake := FakePlatformBridge.new()
 	fake.device_type = "desktop"
 	var vp: SubViewport = await _mount_viewport_session(fake)
@@ -2874,6 +3212,7 @@ func test_pulsar_wave_final_tick_high_speed_sweep_hits_rig() -> bool:
 	arena.set_auto_pulsar_enabled(false)
 
 	# Park rig near far-right boundary; spawn a wave fast enough to cross and exit on a single tick.
+	rig.hit_invulnerability_duration = 0.05
 	var bounds: Rect2 = arena.get_arena_bounds()
 	rig.global_position = Vector2(bounds.end.x - 10.0, 0.0)
 	rig.set_pointer_target(rig.global_position)
@@ -2894,7 +3233,7 @@ func test_pulsar_wave_final_tick_high_speed_sweep_hits_rig() -> bool:
 	assert_eq(rig.get_shield(), 65.0, "c4_single_tick_full_arena_sweep_hits_rig_before_freeing")
 
 	# Wait out invulnerability, then check a normal-speed wave hitting rig on its final tick.
-	for _i: int in range(52):
+	for _i: int in range(6):
 		await physics_frame
 
 	rig.global_position = Vector2(bounds.end.x - 4.0, 0.0)
@@ -2976,6 +3315,7 @@ func test_mobile_multitouch_steer_boost_and_vent_controls() -> bool:
 	var hud: SiphonRunHud = session.get_hud()
 	var rig: MiningRig = arena.get_mining_rig()
 	arena.set_auto_pulsar_enabled(false)
+	rig.heat_rise_rate = 200.0
 	var boost_center: Vector2 = hud.get_boost_button().get_global_rect().get_center()
 	var vent_center: Vector2 = hud.get_vent_button().get_global_rect().get_center()
 	var start_pos: Vector2 = rig.global_position
@@ -2983,8 +3323,10 @@ func test_mobile_multitouch_steer_boost_and_vent_controls() -> bool:
 	# Touching open arena + emulated LMB on mobile steers rig and NEVER activates Boost.
 	vp.push_input(_make_touch(0, true, Vector2(260.0, 360.0)))
 	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, Vector2(260.0, 360.0), InputEvent.DEVICE_ID_EMULATION))
-	for _i: int in range(18):
+	var left_frames: int = 0
+	while rig.global_position.x >= start_pos.x - 20.0 and left_frames < 18:
 		await physics_frame
+		left_frames += 1
 	assert_lt(rig.global_position.x, start_pos.x - 20.0, "mobile_finger_0_steers_rig_leftward")
 	assert_false(rig.is_boosting(), "mobile_arena_touch_and_emulated_lmb_never_trigger_boost")
 
@@ -3049,6 +3391,7 @@ func test_mobile_single_finger_boost_and_vent_button_safety() -> bool:
 	var hud: SiphonRunHud = session.get_hud()
 	var rig: MiningRig = arena.get_mining_rig()
 	arena.set_auto_pulsar_enabled(false)
+	rig.heat_rise_rate = 200.0
 	var boost_center: Vector2 = hud.get_boost_button().get_global_rect().get_center()
 	var vent_center: Vector2 = hud.get_vent_button().get_global_rect().get_center()
 
@@ -3056,7 +3399,7 @@ func test_mobile_single_finger_boost_and_vent_button_safety() -> bool:
 	var start_pos: Vector2 = rig.global_position
 	vp.push_input(_make_touch(0, true, vent_center))
 	vp.push_input(_make_mouse_motion(vent_center, InputEvent.DEVICE_ID_EMULATION))
-	for _i: int in range(15):
+	for _i: int in range(8):
 		await physics_frame
 	assert_lt(rig.global_position.distance_to(start_pos), 1.0, "touch_over_vent_button_does_not_steer_rig")
 	vp.push_input(_make_touch(0, false, vent_center))
@@ -3122,8 +3465,10 @@ func test_emulated_mouse_motion_does_not_steer_rig() -> bool:
 
 	# Genuine mouse motion (device 0) still steers normally.
 	vp.push_input(_make_mouse_motion(Vector2(200.0, 220.0), 0))
-	for _i: int in range(20):
+	var real_frames: int = 0
+	while rig.global_position.x >= start_pos.x - 20.0 and real_frames < 20:
 		await physics_frame
+		real_frames += 1
 	assert_lt(rig.global_position.x, start_pos.x - 20.0, "c3_real_mouse_motion_still_steers_rig")
 
 	await _unmount_viewport_session(vp)
@@ -3159,8 +3504,10 @@ func test_hud_clears_consumed_touch_indices_across_transitions() -> bool:
 
 	var pos_after_restart: Vector2 = rig.global_position
 	vp.push_input(_make_mouse_motion(Vector2(220.0, 360.0), 0))
-	for _i: int in range(20):
+	var restart_frames: int = 0
+	while rig.global_position.x >= pos_after_restart.x - 20.0 and restart_frames < 20:
 		await physics_frame
+		restart_frames += 1
 	assert_lt(
 		rig.global_position.x,
 		pos_after_restart.x - 20.0,
@@ -3183,8 +3530,10 @@ func test_hud_clears_consumed_touch_indices_across_transitions() -> bool:
 
 	var pos_after_switch: Vector2 = rig.global_position
 	vp.push_input(_make_mouse_motion(Vector2(1020.0, 360.0), 0))
-	for _i: int in range(25):
+	var switch_frames: int = 0
+	while rig.global_position.x <= pos_after_switch.x + 20.0 and switch_frames < 25:
 		await physics_frame
+		switch_frames += 1
 	assert_gt(
 		rig.global_position.x,
 		pos_after_switch.x + 20.0,

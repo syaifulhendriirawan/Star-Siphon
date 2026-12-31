@@ -1,21 +1,41 @@
 class_name ScifiTheme
 extends RefCounted
-## Shared sci-fi UI Theme builder used across SiphonRunHud and StationHub.
+## Shared sci-fi UI Theme builder cached across SiphonRunHud and StationHub.
 
 const SHIELD_WARNING_COLOR: Color = Color(1.0, 0.44, 0.34, 1.0)
 const HEAT_READY_COLOR: Color = Color(1.0, 0.78, 0.32, 1.0)
 const HEAT_OVERHEAT_COLOR: Color = Color(1.0, 0.40, 0.28, 1.0)
-const AETHER_ACCENT_COLOR: Color = Color(0.45, 0.94, 1.0, 1.0)
-const BIO_ACCENT_COLOR: Color = Color(0.36, 0.96, 0.72, 1.0)
 
 
-static func build_hud_theme() -> Dictionary:
+class ThemeBundle:
+	var theme: Theme
+	var shield_warning_fill: StyleBoxFlat
+	var heat_ready_fill: StyleBoxFlat
+	var heat_overheat_fill: StyleBoxFlat
+
+	func _init(
+		p_theme: Theme,
+		p_shield_warning_fill: StyleBoxFlat,
+		p_heat_ready_fill: StyleBoxFlat,
+		p_heat_overheat_fill: StyleBoxFlat
+	) -> void:
+		theme = p_theme
+		shield_warning_fill = p_shield_warning_fill
+		heat_ready_fill = p_heat_ready_fill
+		heat_overheat_fill = p_heat_overheat_fill
+
+
+static var _cached_bundle: ThemeBundle = null
+
+
+static func build_hud_theme() -> ThemeBundle:
+	if _cached_bundle != null:
+		return _cached_bundle
+
 	var theme := Theme.new()
 	theme.default_font_size = 24
 	theme.set_type_variation(&"HudCompactLabel", &"Label")
 	theme.set_font_size("font_size", "HudCompactLabel", 20)
-	theme.set_type_variation(&"StationTitleLabel", &"Label")
-	theme.set_font_size("font_size", "StationTitleLabel", 26)
 	theme.set_type_variation(&"StationCompactButton", &"Button")
 	theme.set_font_size("font_size", "StationCompactButton", 20)
 
@@ -78,24 +98,17 @@ static func build_hud_theme() -> Dictionary:
 	theme.set_stylebox("focus", "Button", btn_hover)
 	theme.set_stylebox("pressed", "Button", btn_pressed)
 	theme.set_stylebox("disabled", "Button", btn_disabled)
-	theme.set_stylebox("normal", "StationCompactButton", btn_normal)
-	theme.set_stylebox("hover", "StationCompactButton", btn_hover)
-	theme.set_stylebox("focus", "StationCompactButton", btn_hover)
-	theme.set_stylebox("pressed", "StationCompactButton", btn_pressed)
-	theme.set_stylebox("disabled", "StationCompactButton", btn_disabled)
 
 	theme.set_color("font_color", "Button", Color(0.94, 0.99, 1.0, 1.0))
 	theme.set_color("font_hover_color", "Button", Color(1.0, 1.0, 1.0, 1.0))
 	theme.set_color("font_disabled_color", "Button", Color(0.58, 0.66, 0.74, 0.85))
-	theme.set_color("font_color", "StationCompactButton", Color(0.94, 0.99, 1.0, 1.0))
-	theme.set_color("font_hover_color", "StationCompactButton", Color(1.0, 1.0, 1.0, 1.0))
-	theme.set_color("font_disabled_color", "StationCompactButton", Color(0.58, 0.66, 0.74, 0.85))
 	theme.set_color("font_color", "Label", Color(0.92, 0.97, 1.0, 1.0))
 	theme.set_color("font_color", "HudCompactLabel", Color(0.92, 0.97, 1.0, 1.0))
 
-	return {
-		"theme": theme,
-		"shield_warning_fill": shield_warning_fill,
-		"heat_ready_fill": heat_ready_fill,
-		"heat_overheat_fill": heat_overheat_fill,
-	}
+	_cached_bundle = ThemeBundle.new(
+		theme,
+		shield_warning_fill,
+		heat_ready_fill,
+		heat_overheat_fill
+	)
+	return _cached_bundle

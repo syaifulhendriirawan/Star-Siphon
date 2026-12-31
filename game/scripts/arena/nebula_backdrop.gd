@@ -3,6 +3,13 @@ extends Node2D
 ## Procedural Layered 2.5D placeholder nebula backdrop with two-depth starfield
 ## parallax so 16:9, ultrawide, and 1:1 viewports fill seamlessly without black bars.
 
+# Align depletion tint/dimming with shaders/nebula_depletion.gdshader.
+const DEPLETED_ASH_COLOR: Color = Color(0.035, 0.04, 0.065, 1.0)
+const DEPLETED_CLOUD_DIM: float = 0.24
+const DEPLETED_CLOUD_BLEND: float = 0.68
+const DEPLETED_STAR_DIM: float = 0.26 / 0.55
+
+
 class NebulaCloudSpec:
 	var pos: Vector2
 	var radius_x: float
@@ -97,17 +104,16 @@ func get_depletion() -> float:
 
 
 func _apply_depletion() -> void:
-	var dim_cloud: float = lerpf(1.0, 0.22, _depletion)
-	var ash := Color(0.05, 0.06, 0.09, 1.0)
+	var dim_cloud: float = lerpf(1.0, DEPLETED_CLOUD_DIM, _depletion)
 	for i: int in range(_clouds.size()):
 		var cloud: Polygon2D = _clouds[i]
 		if not is_instance_valid(cloud):
 			continue
 		var base: Color = _cloud_base_colors[i]
-		var tinted: Color = base.lerp(ash, _depletion * 0.65)
+		var tinted: Color = base.lerp(DEPLETED_ASH_COLOR, _depletion * DEPLETED_CLOUD_BLEND)
 		tinted.a = base.a * dim_cloud
 		cloud.color = tinted
-	var dim_star: float = lerpf(1.0, 0.45, _depletion)
+	var dim_star: float = lerpf(1.0, DEPLETED_STAR_DIM, _depletion)
 	for i: int in range(_stars.size()):
 		var star: Polygon2D = _stars[i]
 		if not is_instance_valid(star):

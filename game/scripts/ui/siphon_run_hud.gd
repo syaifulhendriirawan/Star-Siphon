@@ -513,8 +513,8 @@ func _release_hud_focus() -> void:
 
 
 func _apply_scifi_theme() -> void:
-	var built: Dictionary = ScifiTheme.build_hud_theme()
-	_shield_warning_fill = built["shield_warning_fill"] as StyleBoxFlat
-	_heat_ready_fill = built["heat_ready_fill"] as StyleBoxFlat
-	_heat_overheat_fill = built["heat_overheat_fill"] as StyleBoxFlat
-	_hud_root.theme = built["theme"] as Theme
+	var built: ScifiTheme.ThemeBundle = ScifiTheme.build_hud_theme()
+	_shield_warning_fill = built.shield_warning_fill
+	_heat_ready_fill = built.heat_ready_fill
+	_heat_overheat_fill = built.heat_overheat_fill
+	_hud_root.theme = built.theme

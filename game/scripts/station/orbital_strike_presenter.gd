@@ -27,11 +27,12 @@ const HITSTOP_DURATION_NORMAL: float = 0.06
 const HITSTOP_DURATION_TURBO: float = 0.025
 const HITSTOP_SLOW_SCALE: float = 0.05
 const FLASH_DURATION_SEC: float = 0.034
+const FLASH_PEAK_OVERLAY_ALPHA: float = 0.55
+const SHAKE_POS_AMPLITUDE: float = 14.0
+const SHAKE_ROT_AMPLITUDE: float = 0.025
 const VACUUM_DUCK_GAIN: float = 0.08
 const MAX_STEP_DELTA: float = 0.05
 
-@export var reduced_flash: bool = false
-@export var settle_duration_override: float = -1.0
 @export var planet_spin_speed: float = 0.14
 @export var nebula_drift_speed: float = 0.18
 
@@ -69,6 +70,7 @@ var _strike_flash_uniform: float = 0.0
 var _last_tick_usec: int = 0
 var _hitstop_until_usec: int = 0
 var _hitstop_previous_scale: float = 1.0
+var _uniforms_synced_in_enter: bool = false
 
 
 func _ready() -> void:
@@ -80,8 +82,11 @@ func _process(_delta: float) -> void:
 	var raw_dt: float = maxf(0.0, float(now_usec - _last_tick_usec) / 1_000_000.0)
 	_last_tick_usec = now_usec
 
-	if _hitstop_until_usec > 0 and now_usec >= _hitstop_until_usec:
-		_restore_hitstop()
+	if _hitstop_until_usec > 0:
+		if now_usec >= _hitstop_until_usec:
+			_restore_hitstop()
+		# Freeze ambient, beat clock, and impact flash through the entire hitstop frame.
+		return
 
 	if _paused:
 		return
@@ -107,6 +112,8 @@ func setup(
 	nebula_material: ShaderMaterial
 ) -> void:
 	_world_pivot = world_pivot
+	if _world_pivot != null:
+		_world_pivot.pivot_offset_ratio = Vector2(0.5, 0.5)
 	_impact_flash = impact_flash
 	_beam_visual = beam_visual
 	_charge_particles = charge_particles
@@ -114,6 +121,12 @@ func setup(
 	_nebula_material = nebula_material
 	_reset_visuals()
 	_apply_shader_uniforms()
+
+
+func set_active(active: bool) -> void:
+	set_process(active)
+	if active:
+		_last_tick_usec = Time.get_ticks_usec()
 
 
 func set_auto_step_enabled(enabled: bool) -> void:
@@ -145,8 +158,7 @@ func get_beat_duration(beat: Beat, turbo: bool) -> float:
 		Beat.ORBITAL_STRIKE:
 			return BEAT_STRIKE_DURATION * scale
 		Beat.SETTLE:
-			var base: float = settle_duration_override if settle_duration_override > 0.0 else BEAT_SETTLE_DURATION
-			return base * scale
+			return BEAT_SETTLE_DURATION * scale
 		_:
 			return 0.0
 
@@ -180,7 +192,13 @@ func start_strike(
 func step_sequence(dt: float) -> void:
 	if _paused or _beat == Beat.IDLE or dt < 0.0:
 		return
+	if _hitstop_until_usec > 0:
+		if Time.get_ticks_usec() >= _hitstop_until_usec:
+			_restore_hitstop()
+		else:
+			return
 
+	_uniforms_synced_in_enter = false
 	_beat_elapsed += dt
 	_update_flash_and_shake(dt)
 
@@ -190,9 +208,15 @@ func step_sequence(dt: float) -> void:
 			break
 		_beat_elapsed -= dur
 		_advance_to_next_beat()
+		if _hitstop_until_usec > 0:
+			# Freeze immediately on Beat 3 impact entry so leftover dt does not skip the freeze.
+			_beat_elapsed = 0.0
+			break
 
 	_update_beat_visuals()
-	_apply_shader_uniforms()
+	if not _uniforms_synced_in_enter:
+		_apply_shader_uniforms()
+	_uniforms_synced_in_enter = false
 
 
 func cancel_strike() -> void:
@@ -224,13 +248,17 @@ func set_paused(paused: bool) -> void:
 
 
 func trigger_hitstop(duration: float, slow_scale: float = HITSTOP_SLOW_SCALE) -> void:
-	if duration <= 0.0 or not is_inside_tree():
+	if _paused or duration <= 0.0 or not is_inside_tree():
 		return
 	if _hitstop_until_usec == 0:
 		_hitstop_previous_scale = Engine.time_scale
 	var deadline: int = Time.get_ticks_usec() + ceili(duration * 1_000_000.0)
 	_hitstop_until_usec = maxi(_hitstop_until_usec, deadline)
 	Engine.time_scale = minf(Engine.time_scale, maxf(slow_scale, 0.0))
+
+
+func is_hitstop_active() -> bool:
+	return _hitstop_until_usec > 0
 
 
 func is_striking() -> bool:
@@ -253,7 +281,7 @@ func is_vacuum_silence_active() -> bool:
 	return _vacuum_active
 
 
-func _enter_beat(next_beat: Beat) -> void:
+func _enter_beat(next_beat: Beat, sync_visuals: bool = true) -> void:
 	_beat = next_beat
 	_beat_elapsed = 0.0
 
@@ -279,9 +307,9 @@ func _enter_beat(next_beat: Beat) -> void:
 				_beam_visual.visible = true
 				_beam_visual.modulate.a = 1.0
 			_flash_remaining = FLASH_DURATION_SEC
-			_strike_flash_uniform = 0.18 if reduced_flash else 1.0
+			_strike_flash_uniform = 1.0
 			if _impact_flash != null:
-				_impact_flash.modulate.a = 0.08 if reduced_flash else 0.55
+				_impact_flash.modulate.a = FLASH_PEAK_OVERLAY_ALPHA
 			_trauma = 0.85
 			trigger_hitstop(HITSTOP_DURATION_TURBO if _turbo_active else HITSTOP_DURATION_NORMAL)
 			if not _impact_committed:
@@ -289,6 +317,7 @@ func _enter_beat(next_beat: Beat) -> void:
 				_current_restoration = _target_restoration
 				_current_depletion = _target_depletion
 				_apply_shader_uniforms()
+				_uniforms_synced_in_enter = true
 				impact_applied.emit(_target_restoration, _target_depletion)
 		Beat.SETTLE:
 			_flash_remaining = 0.0
@@ -301,27 +330,24 @@ func _enter_beat(next_beat: Beat) -> void:
 			_set_vacuum_silence(false)
 			_reset_visuals()
 			_apply_shader_uniforms()
+			_uniforms_synced_in_enter = true
 
 	beat_changed.emit(_beat)
-	_update_beat_visuals()
+	if sync_visuals:
+		_update_beat_visuals()
 
 
 func _advance_to_next_beat() -> void:
 	match _beat:
 		Beat.WARP_SNAP_BACK:
-			_enter_beat(Beat.VACUUM_SILENCE)
+			_enter_beat(Beat.VACUUM_SILENCE, false)
 		Beat.VACUUM_SILENCE:
-			_enter_beat(Beat.ORBITAL_STRIKE)
+			_enter_beat(Beat.ORBITAL_STRIKE, false)
 		Beat.ORBITAL_STRIKE:
-			_enter_beat(Beat.SETTLE)
+			_enter_beat(Beat.SETTLE, false)
 		Beat.SETTLE:
-			var overflow: float = _beat_elapsed
-			_beat_elapsed = 0.0
-			_enter_beat(Beat.IDLE)
+			_enter_beat(Beat.IDLE, false)
 			strike_finished.emit()
-			# Discard any trailing overflow cleanly after sequence completes.
-			if overflow > 0.0:
-				_beat_elapsed = 0.0
 		_:
 			pass
 
@@ -337,9 +363,9 @@ func _update_flash_and_shake(dt: float) -> void:
 	if _flash_remaining > 0.0:
 		_flash_remaining = maxf(0.0, _flash_remaining - dt)
 		var flash_ratio: float = _flash_remaining / FLASH_DURATION_SEC
-		_strike_flash_uniform = flash_ratio * (0.18 if reduced_flash else 1.0)
+		_strike_flash_uniform = flash_ratio
 		if _impact_flash != null:
-			_impact_flash.modulate.a = flash_ratio * (0.08 if reduced_flash else 0.55)
+			_impact_flash.modulate.a = flash_ratio * FLASH_PEAK_OVERLAY_ALPHA
 	elif _impact_flash != null and _impact_flash.modulate.a != 0.0:
 		_impact_flash.modulate.a = 0.0
 		_strike_flash_uniform = 0.0
@@ -349,11 +375,16 @@ func _update_flash_and_shake(dt: float) -> void:
 		_shake_time += dt * 34.0
 
 
+func _apply_camera_shake() -> void:
+	var shake: float = _trauma * _trauma
+	_world_pivot.position = Vector2(sin(_shake_time * 1.7), sin(_shake_time * 2.3)) * (SHAKE_POS_AMPLITUDE * shake)
+	_world_pivot.rotation = SHAKE_ROT_AMPLITUDE * shake * sin(_shake_time * 1.1)
+
+
 func _update_beat_visuals() -> void:
 	if _world_pivot == null:
 		return
 
-	_world_pivot.pivot_offset = _world_pivot.size * 0.5
 	match _beat:
 		Beat.WARP_SNAP_BACK:
 			var dur: float = maxf(0.001, get_beat_duration(Beat.WARP_SNAP_BACK, _turbo_active))
@@ -374,9 +405,7 @@ func _update_beat_visuals() -> void:
 			var dur: float = maxf(0.001, get_beat_duration(Beat.ORBITAL_STRIKE, _turbo_active))
 			var t: float = clampf(_beat_elapsed / dur, 0.0, 1.0)
 			_strike_wave_progress = lerpf(0.0, 1.25, t)
-			var shake: float = _trauma * _trauma
-			_world_pivot.position = Vector2(sin(_shake_time * 1.7), sin(_shake_time * 2.3)) * (14.0 * shake)
-			_world_pivot.rotation = 0.025 * shake * sin(_shake_time * 1.1)
+			_apply_camera_shake()
 			var s: float = lerpf(1.04, 1.0, t)
 			_world_pivot.scale = Vector2(s, s)
 			if _beam_visual != null:
@@ -386,9 +415,7 @@ func _update_beat_visuals() -> void:
 			var dur: float = maxf(0.001, get_beat_duration(Beat.SETTLE, _turbo_active))
 			var t: float = clampf(_beat_elapsed / dur, 0.0, 1.0)
 			var ease_t: float = 1.0 - pow(1.0 - t, 2.0)
-			var shake: float = _trauma * _trauma
-			_world_pivot.position = Vector2(sin(_shake_time * 1.7), sin(_shake_time * 2.3)) * (8.0 * shake)
-			_world_pivot.rotation = 0.015 * shake * sin(_shake_time * 1.1)
+			_apply_camera_shake()
 			_world_pivot.scale = Vector2.ONE
 			if _beam_visual != null:
 				_beam_visual.visible = t < 0.45
