@@ -66,6 +66,8 @@ var _spin_phase: float = 0.0
 var _drift_phase: float = 0.0
 var _strike_wave_progress: float = 0.0
 var _strike_flash_uniform: float = 0.0
+var _crystal_forest_active: float = 0.0
+var _ion_aurora_active: float = 0.0
 
 var _last_tick_usec: int = 0
 var _hitstop_until_usec: int = 0
@@ -136,6 +138,12 @@ func set_auto_step_enabled(enabled: bool) -> void:
 func set_progress_visuals(restoration: float, depletion: float) -> void:
 	_current_restoration = clampf(restoration, 0.0, 1.0)
 	_current_depletion = clampf(depletion, 0.0, 1.0)
+	_apply_shader_uniforms()
+
+
+func set_biome_visuals(crystal_forest: float, ion_aurora: float) -> void:
+	_crystal_forest_active = clampf(crystal_forest, 0.0, 1.0)
+	_ion_aurora_active = clampf(ion_aurora, 0.0, 1.0)
 	_apply_shader_uniforms()
 
 
@@ -433,6 +441,8 @@ func _apply_shader_uniforms() -> void:
 		_planet_material.set_shader_parameter("restoration", _current_restoration)
 		_planet_material.set_shader_parameter("strike_wave_progress", _strike_wave_progress)
 		_planet_material.set_shader_parameter("strike_flash", _strike_flash_uniform)
+		_planet_material.set_shader_parameter("crystal_forest_active", _crystal_forest_active)
+		_planet_material.set_shader_parameter("ion_aurora_active", _ion_aurora_active)
 	if _nebula_material != null:
 		_nebula_material.set_shader_parameter("depletion", _current_depletion)
 		_nebula_material.set_shader_parameter("drift_phase", _drift_phase)

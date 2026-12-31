@@ -35,6 +35,8 @@ const LASER_IMPACT_COLOR_BOOST: Color = Color(1.0, 0.92, 0.55, 1.0)
 const LASER_GLOW_COLOR_OVERHEAT: Color = Color(1.0, 0.36, 0.22, 0.30)
 const LASER_CORE_COLOR_OVERHEAT: Color = Color(1.0, 0.62, 0.44, 0.78)
 const LASER_IMPACT_COLOR_OVERHEAT: Color = Color(1.0, 0.50, 0.32, 0.72)
+const RICOCHET_GLOW_COLOR: Color = Color(0.14, 0.98, 0.62, 0.48)
+const RICOCHET_CORE_COLOR: Color = Color(0.76, 1.0, 0.92, 0.96)
 
 @export var follow_gain: float = 8.0
 @export var max_speed: float = 760.0
@@ -57,6 +59,8 @@ const LASER_IMPACT_COLOR_OVERHEAT: Color = Color(1.0, 0.50, 0.32, 0.72)
 @export var heat_vent_max_radius: float = 240.0
 @export var heat_vent_min_damage: float = 24.0
 @export var heat_vent_max_damage: float = 90.0
+@export var heat_vent_radius_multiplier: float = 1.0
+@export var heat_vent_damage_multiplier: float = 1.0
 @export var max_shield: float = 100.0
 @export var rig_hit_radius: float = 18.0
 @export var hit_invulnerability_duration: float = 0.75
@@ -81,6 +85,11 @@ var _is_overheated: bool = false
 var _overheat_remaining: float = 0.0
 var _shield: float = 100.0
 var _invuln_timer: float = 0.0
+var _ricochet_glow_lines: Array[Line2D] = []
+var _ricochet_core_lines: Array[Line2D] = []
+var _active_ricochet_count: int = 0
+var magnetic_surge_active: bool = false
+var _magnet_pulse_phase: float = 0.0
 
 
 func _ready() -> void:
@@ -131,7 +140,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		set_pointer_target(_screen_to_world(motion.position))
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _paused or _rig_visual == null:
 		return
 	if _invuln_timer > 0.0:
@@ -139,6 +148,20 @@ func _process(_delta: float) -> void:
 		_rig_visual.modulate = Color(1.0, 0.55, 0.45, 1.0).lerp(Color.WHITE, pulse)
 	elif _rig_visual.modulate != Color.WHITE:
 		_rig_visual.modulate = Color.WHITE
+	if magnetic_surge_active and is_boosting():
+		_magnet_pulse_phase = fposmod(_magnet_pulse_phase + delta * 3.0, 1.0)
+		queue_redraw()
+	elif _magnet_pulse_phase > 0.0:
+		_magnet_pulse_phase = 0.0
+		queue_redraw()
+
+
+func _draw() -> void:
+	if not (magnetic_surge_active and is_boosting()):
+		return
+	var r: float = lerpf(82.0, 28.0, _magnet_pulse_phase)
+	var a: float = (1.0 - _magnet_pulse_phase) * 0.55
+	draw_arc(Vector2.ZERO, r, 0.0, TAU, 32, Color(0.32, 0.96, 1.0, a), 2.5, true)
 
 
 func _physics_process(delta: float) -> void:
@@ -264,8 +287,8 @@ func try_heat_vent() -> bool:
 		if heat_span <= 0.001
 		else clampf((vented_heat - heat_vent_min_heat) / heat_span, 0.0, 1.0)
 	)
-	var radius: float = lerpf(heat_vent_min_radius, heat_vent_max_radius, heat_ratio)
-	var damage: float = lerpf(heat_vent_min_damage, heat_vent_max_damage, heat_ratio)
+	var radius: float = lerpf(heat_vent_min_radius, heat_vent_max_radius, heat_ratio) * maxf(0.1, heat_vent_radius_multiplier)
+	var damage: float = lerpf(heat_vent_min_damage, heat_vent_max_damage, heat_ratio) * maxf(0.1, heat_vent_damage_multiplier)
 	_siphon_heat = 0.0
 	heat_changed.emit(_siphon_heat, max_siphon_heat, false, 0.0, false)
 	heat_vented.emit(global_position, vented_heat, heat_ratio, radius, damage)
@@ -405,6 +428,48 @@ func _step_invulnerability(delta: float) -> void:
 		_invuln_timer = maxf(0.0, _invuln_timer - delta)
 
 
+func update_ricochet_beams(segments: Array[PackedVector2Array]) -> void:
+	_active_ricochet_count = segments.size()
+	while _ricochet_glow_lines.size() < _active_ricochet_count:
+		var glow := Line2D.new()
+		glow.z_index = -1
+		glow.begin_cap_mode = Line2D.LINE_CAP_ROUND
+		glow.end_cap_mode = Line2D.LINE_CAP_ROUND
+		glow.default_color = RICOCHET_GLOW_COLOR
+		glow.width = 7.0
+		glow.visible = false
+		add_child(glow)
+		_ricochet_glow_lines.append(glow)
+
+		var core := Line2D.new()
+		core.z_index = 1
+		core.begin_cap_mode = Line2D.LINE_CAP_ROUND
+		core.end_cap_mode = Line2D.LINE_CAP_ROUND
+		core.default_color = RICOCHET_CORE_COLOR
+		core.width = 2.6
+		core.visible = false
+		add_child(core)
+		_ricochet_core_lines.append(core)
+
+	for i: int in range(_ricochet_glow_lines.size()):
+		if i < _active_ricochet_count and segments[i].size() >= 2:
+			var local_pts := PackedVector2Array([
+				to_local(segments[i][0]),
+				to_local(segments[i][1]),
+			])
+			_ricochet_glow_lines[i].points = local_pts
+			_ricochet_glow_lines[i].visible = true
+			_ricochet_core_lines[i].points = local_pts
+			_ricochet_core_lines[i].visible = true
+		else:
+			_ricochet_glow_lines[i].visible = false
+			_ricochet_core_lines[i].visible = false
+
+
+func get_active_ricochet_beam_count() -> int:
+	return _active_ricochet_count
+
+
 func _clear_laser_visuals() -> void:
 	if _laser_glow != null:
 		_laser_glow.visible = false
@@ -412,6 +477,11 @@ func _clear_laser_visuals() -> void:
 		_laser_core.visible = false
 	if _laser_impact != null:
 		_laser_impact.visible = false
+	_active_ricochet_count = 0
+	for glow: Line2D in _ricochet_glow_lines:
+		glow.visible = false
+	for core: Line2D in _ricochet_core_lines:
+		core.visible = false
 
 
 func _update_visual_banking(delta: float) -> void:
