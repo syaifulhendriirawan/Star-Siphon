@@ -1,7 +1,7 @@
 class_name UpgradeCatalog
 extends RefCounted
 ## Single data-driven catalog for Earth Quota targets, pacing constants,
-## and the 9 core upgrades + 2 extra permanent Legacy Point upgrades.
+## and the 8 cycle + 3 permanent upgrades.
 
 const QUOTA_TARGETS: Array[int] = [45, 90, 150, 225, 320]
 const LEGACY_BASE_REWARDS: Array[int] = [1, 2, 2, 3, 4]
@@ -127,7 +127,7 @@ static func _ensure_initialized() -> void:
 		UpgradeDef.new(
 			ID_RELAY_OVERDRIVE,
 			"Overdrive Output",
-			"+0.20 DPS / +0.08 rng",
+			"+0.20x DPS / +0.08x range",
 			CURRENCY_AETHER,
 			false,
 			[14, 26, 42, 62, 88] as Array[int],
@@ -154,7 +154,7 @@ static func _ensure_initialized() -> void:
 		UpgradeDef.new(
 			ID_BIO_QUOTA_EFFICIENCY,
 			"Quota Efficiency",
-			"+10% quota credit",
+			"+10% quota eff.",
 			CURRENCY_AETHER,
 			false,
 			[18, 32, 50, 74, 104] as Array[int],
@@ -181,7 +181,7 @@ static func _ensure_initialized() -> void:
 		UpgradeDef.new(
 			ID_LEGACY_SHARD_YIELD,
 			"Core Calibration",
-			"+0.12x Aether ratio",
+			"+0.12x Aether yield",
 			CURRENCY_LEGACY,
 			true,
 			[1, 2, 4, 6, 8] as Array[int],
@@ -199,12 +199,12 @@ static func get_quota_target(quota_index: int) -> int:
 	if q <= QUOTA_TARGETS.size():
 		return QUOTA_TARGETS[q - 1]
 	var extra: int = q - QUOTA_TARGETS.size()
-	return 320 + extra * 95 + extra * extra * 18
+	return QUOTA_TARGETS[-1] + extra * 95 + extra * extra * 18
 
 
 static func get_legacy_reward(quota_index: int, resonance_level: int) -> int:
 	var q: int = maxi(1, quota_index)
-	var base_reward: int = LEGACY_BASE_REWARDS[q - 1] if q <= LEGACY_BASE_REWARDS.size() else 4 + (q - LEGACY_BASE_REWARDS.size())
+	var base_reward: int = LEGACY_BASE_REWARDS[q - 1] if q <= LEGACY_BASE_REWARDS.size() else LEGACY_BASE_REWARDS[-1] + (q - LEGACY_BASE_REWARDS.size())
 	return base_reward + maxi(0, resonance_level)
 
 

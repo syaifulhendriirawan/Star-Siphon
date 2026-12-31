@@ -41,9 +41,7 @@ var _state: State = State.TITLE
 var _economy := EconomyState.new()
 var _last_run_result: SiphonRunResult = null
 var _last_aether_gained: int = 0
-var _pending_strike_energy: int = 0
-var _pending_strike_credit: int = 0
-var _pending_strike_committed: bool = false
+var _pending_strike: Dictionary = {}
 var _game_ready_notified: bool = false
 var _gameplay_session_notified: bool = false
 var _platform_paused: bool = false
@@ -55,6 +53,7 @@ func _ready() -> void:
 	_services = _resolve_platform_services()
 	_connect_signals()
 	_sync_device_type()
+	_sync_audio_mute()
 	_apply_economy_modifiers()
 	call_deferred("_begin_initial_boot")
 
@@ -63,8 +62,12 @@ func _exit_tree() -> void:
 	if _services != null:
 		if _services.pause_changed.is_connected(_on_platform_pause_changed):
 			_services.pause_changed.disconnect(_on_platform_pause_changed)
+		if _services.audio_enabled_changed.is_connected(_on_platform_audio_enabled_changed):
+			_services.audio_enabled_changed.disconnect(_on_platform_audio_enabled_changed)
 		if _services.ad_state_changed.is_connected(_on_platform_ad_state_changed):
 			_services.ad_state_changed.disconnect(_on_platform_ad_state_changed)
+	if AudioServer.get_bus_count() > 0:
+		AudioServer.set_bus_mute(0, false)
 
 
 func start_siphon_run(duration_override: float = -1.0) -> void:
@@ -138,12 +141,9 @@ func request_extra_run_ad() -> bool:
 	_economy.runs_remaining += 1
 	_economy.extra_run_ad_used = true
 	_sync_station_economy_ui()
-	quota_changed.emit(
-		_economy.quota_index,
-		_economy.quota_paid,
-		_economy.quota_target,
-		_economy.runs_remaining
-	)
+	if _station_hub != null:
+		_station_hub.focus_current_primary()
+	_emit_quota_changed()
 	return true
 
 
@@ -153,7 +153,6 @@ func trigger_blackout() -> bool:
 	if not _economy.is_deadline_reached():
 		return false
 	_set_state(State.BLACKOUT)
-	blackout_triggered.emit()
 	_economy.reset_cycle_for_blackout()
 	_last_run_result = null
 	_last_aether_gained = 0
@@ -161,24 +160,17 @@ func trigger_blackout() -> bool:
 	if _arena != null:
 		_arena.set_nebula_depletion(0.0)
 	if _station_hub != null:
-		_station_hub.set_aether_energy(_economy.aether_energy)
 		_station_hub.set_last_run_receipt(null, 0)
-		_station_hub.set_strike_cost(get_orbital_strike_cost())
-		_station_hub.set_strikes_state(0, false, false)
-		_station_hub.set_progress_readout(0.0, 0.0)
-		_station_hub.set_strike_affordable(can_afford_orbital_strike())
-		_station_hub.close_upgrade_panel()
-		_sync_station_economy_ui()
+		_station_hub.close_upgrade_panel(false)
+		_sync_station_full_ui()
 	aether_energy_changed.emit(_economy.aether_energy)
 	legacy_points_changed.emit(_economy.legacy_points)
 	planet_progress_changed.emit(0.0, 0.0)
-	quota_changed.emit(
-		_economy.quota_index,
-		_economy.quota_paid,
-		_economy.quota_target,
-		_economy.runs_remaining
-	)
+	_emit_quota_changed()
+	blackout_triggered.emit()
 	_set_state(State.STATION_HUB)
+	if _station_hub != null:
+		_station_hub.focus_current_primary()
 	return true
 
 
@@ -186,9 +178,14 @@ func export_save_snapshot() -> Dictionary:
 	return _economy.to_save_dict()
 
 
-func import_save_snapshot(data: Dictionary) -> void:
-	_economy.from_save_dict(data)
+func import_save_snapshot(data: Dictionary) -> bool:
+	if not _economy.from_save_dict(data):
+		return false
 	_apply_economy_modifiers()
+	if _arena != null:
+		_arena.set_nebula_depletion(_economy.nebula_depletion)
+	_sync_station_full_ui()
+	return true
 
 
 func get_orbital_strike_cost() -> int:
@@ -245,9 +242,13 @@ func fire_orbital_strike(energy_amount: int = -1) -> bool:
 	var target_depl: float = float(projection["target_depletion"])
 	_economy.aether_energy -= spend
 	aether_energy_changed.emit(_economy.aether_energy)
-	_pending_strike_energy = spend
-	_pending_strike_credit = credit
-	_pending_strike_committed = false
+	_pending_strike = {
+		"energy": spend,
+		"credit": credit,
+		"target_restoration": target_rest,
+		"target_depletion": target_depl,
+		"committed": false,
+	}
 	if _station_hub != null:
 		_station_hub.set_aether_energy(_economy.aether_energy)
 		_set_state(State.ORBITAL_STRIKE)
@@ -260,15 +261,11 @@ func fire_orbital_strike(energy_amount: int = -1) -> bool:
 		)
 		if not started:
 			_commit_orbital_strike(spend, credit, target_rest, target_depl)
-			_pending_strike_energy = 0
-			_pending_strike_credit = 0
-			_pending_strike_committed = false
+			_pending_strike.clear()
 			_set_state(State.STATION_HUB)
 		return true
 	_commit_orbital_strike(spend, credit, target_rest, target_depl)
-	_pending_strike_energy = 0
-	_pending_strike_credit = 0
-	_pending_strike_committed = false
+	_pending_strike.clear()
 	return true
 
 
@@ -422,6 +419,8 @@ func _connect_signals() -> void:
 	if _services != null:
 		if not _services.pause_changed.is_connected(_on_platform_pause_changed):
 			_services.pause_changed.connect(_on_platform_pause_changed)
+		if not _services.audio_enabled_changed.is_connected(_on_platform_audio_enabled_changed):
+			_services.audio_enabled_changed.connect(_on_platform_audio_enabled_changed)
 		if not _services.ad_state_changed.is_connected(_on_platform_ad_state_changed):
 			_services.ad_state_changed.connect(_on_platform_ad_state_changed)
 
@@ -503,7 +502,6 @@ func _on_arena_run_finished(result: SiphonRunResult) -> void:
 	_hud.show_station_mode()
 	_set_state(State.STATION_HUB)
 	if _station_hub != null:
-		_sync_station_economy_ui()
 		_station_hub.open_station(
 			_economy.aether_energy,
 			result,
@@ -520,12 +518,7 @@ func _on_arena_run_finished(result: SiphonRunResult) -> void:
 		_sync_station_economy_ui()
 	_notify_gameplay_stop_if_needed()
 	aether_energy_changed.emit(_economy.aether_energy)
-	quota_changed.emit(
-		_economy.quota_index,
-		_economy.quota_paid,
-		_economy.quota_target,
-		_economy.runs_remaining
-	)
+	_emit_quota_changed()
 	run_completed.emit(result)
 
 
@@ -537,30 +530,16 @@ func _commit_orbital_strike(
 ) -> void:
 	_economy.planet_restoration = clampf(target_restoration, 0.0, 1.0)
 	_economy.nebula_depletion = clampf(target_depletion, 0.0, 1.0)
+	_economy.record_peak_restoration()
 	_economy.strikes_fired_count += 1
 	if _economy.strikes_fired_count >= TURBO_UNLOCK_STRIKE_COUNT:
 		_economy.turbo_strike_unlocked = true
 	var completions: Array[Dictionary] = _economy.apply_quota_credit(credit_amount)
 	if _arena != null:
 		_arena.set_nebula_depletion(_economy.nebula_depletion)
-	if _station_hub != null:
-		_station_hub.set_aether_energy(_economy.aether_energy)
-		_station_hub.set_strike_cost(get_orbital_strike_cost())
-		_station_hub.set_strikes_state(
-			_economy.strikes_fired_count,
-			_economy.turbo_strike_unlocked,
-			is_turbo_strike_enabled()
-		)
-		_station_hub.set_progress_readout(_economy.planet_restoration, _economy.nebula_depletion)
-		_station_hub.set_strike_affordable(can_afford_orbital_strike())
-		_sync_station_economy_ui()
+	_sync_station_full_ui()
 	planet_progress_changed.emit(_economy.planet_restoration, _economy.nebula_depletion)
-	quota_changed.emit(
-		_economy.quota_index,
-		_economy.quota_paid,
-		_economy.quota_target,
-		_economy.runs_remaining
-	)
+	_emit_quota_changed()
 	if not completions.is_empty():
 		legacy_points_changed.emit(_economy.legacy_points)
 		for entry: Dictionary in completions:
@@ -574,50 +553,73 @@ func _commit_orbital_strike(
 
 
 func _on_station_strike_impact_applied(target_restoration: float, target_depletion: float) -> void:
-	if _pending_strike_committed or _pending_strike_energy <= 0:
+	if _pending_strike.is_empty() or bool(_pending_strike.get("committed", false)):
 		return
-	_pending_strike_committed = true
+	_pending_strike["committed"] = true
 	_commit_orbital_strike(
-		_pending_strike_energy,
-		_pending_strike_credit,
+		int(_pending_strike["energy"]),
+		int(_pending_strike["credit"]),
 		target_restoration,
 		target_depletion
 	)
 
 
 func _on_station_strike_finished() -> void:
-	if _pending_strike_energy > 0 and not _pending_strike_committed:
-		var gains: Vector2 = Vector2(_economy.planet_restoration, _economy.nebula_depletion)
-		var fallback_proj: Dictionary = _economy.project_orbital_strike(
-			_pending_strike_energy,
-			orbital_strike_cost
-		)
-		if bool(fallback_proj["valid"]):
-			gains = Vector2(
-				float(fallback_proj["target_restoration"]),
-				float(fallback_proj["target_depletion"])
-			)
-		_pending_strike_committed = true
+	if not _pending_strike.is_empty() and not bool(_pending_strike.get("committed", false)):
+		_pending_strike["committed"] = true
 		_commit_orbital_strike(
-			_pending_strike_energy,
-			_pending_strike_credit,
-			gains.x,
-			gains.y
+			int(_pending_strike["energy"]),
+			int(_pending_strike["credit"]),
+			float(_pending_strike["target_restoration"]),
+			float(_pending_strike["target_depletion"])
 		)
-	_pending_strike_energy = 0
-	_pending_strike_credit = 0
-	_pending_strike_committed = false
+	_pending_strike.clear()
 	if _state == State.ORBITAL_STRIKE:
 		_set_state(State.STATION_HUB)
 	if _station_hub != null:
-		_station_hub.set_strike_cost(get_orbital_strike_cost())
+		_station_hub.set_strike_cost(get_orbital_strike_cost(), _get_projected_strike_credit())
 		_station_hub.set_strike_affordable(can_afford_orbital_strike())
 		_sync_station_economy_ui()
+		_station_hub.focus_current_primary()
+
+
+func _emit_quota_changed() -> void:
+	quota_changed.emit(
+		_economy.quota_index,
+		_economy.quota_paid,
+		_economy.quota_target,
+		_economy.runs_remaining
+	)
+
+
+func _get_projected_strike_credit() -> int:
+	var cost: int = get_orbital_strike_cost()
+	var eff: float = _economy.get_quota_efficiency_mult()
+	return maxi(cost, roundi(float(cost) * maxf(1.0, eff)))
+
+
+func _sync_station_full_ui() -> void:
+	if _station_hub == null:
+		return
+	_station_hub.set_aether_energy(_economy.aether_energy)
+	_station_hub.set_strike_cost(get_orbital_strike_cost(), _get_projected_strike_credit())
+	_station_hub.set_strikes_state(
+		_economy.strikes_fired_count,
+		_economy.turbo_strike_unlocked,
+		is_turbo_strike_enabled()
+	)
+	_station_hub.set_progress_readout(_economy.planet_restoration, _economy.nebula_depletion)
+	_station_hub.set_strike_affordable(can_afford_orbital_strike())
+	_sync_station_economy_ui()
 
 
 func _sync_station_economy_ui() -> void:
 	if _station_hub == null:
 		return
+	var strike_proj: Dictionary = _economy.project_orbital_strike(-1, orbital_strike_cost)
+	var strike_affordable: bool = bool(strike_proj["valid"])
+	var strike_credit: int = int(strike_proj["credit"]) if strike_affordable else 0
+	_station_hub.set_strike_cost(get_orbital_strike_cost(), _get_projected_strike_credit())
 	_station_hub.set_legacy_points(_economy.legacy_points)
 	_station_hub.set_quota_state(
 		_economy.quota_index,
@@ -627,8 +629,9 @@ func _sync_station_economy_ui() -> void:
 	)
 	_station_hub.set_deadline_state(
 		_economy.is_deadline_reached(),
-		can_afford_orbital_strike(),
-		can_offer_extra_run_ad()
+		strike_affordable,
+		can_offer_extra_run_ad(),
+		strike_credit
 	)
 	_station_hub.refresh_upgrade_panel(_economy)
 
@@ -669,21 +672,31 @@ func _on_platform_pause_changed(paused: bool) -> void:
 	_sync_suspension_state(was_suspended)
 
 
+func _on_platform_audio_enabled_changed(_enabled: bool) -> void:
+	_sync_audio_mute()
+
+
 func _on_platform_ad_state_changed(ad_type: String, ad_state: String) -> void:
 	if ad_type != "rewarded" and ad_type != "interstitial":
 		return
 	var was_suspended: bool = _is_gameplay_suspended()
-	if ad_state == "opened":
+	if ad_state == "opened" or ad_state == "rewarded":
 		_ad_active = true
-	elif ad_state in ["rewarded", "closed", "failed", "cancelled"]:
+	elif ad_state in ["closed", "failed", "cancelled"]:
 		_ad_active = false
 	else:
 		return
 	_sync_suspension_state(was_suspended)
 
 
+func _sync_audio_mute() -> void:
+	if AudioServer.get_bus_count() > 0:
+		AudioServer.set_bus_mute(0, is_audio_suppressed())
+
+
 func _sync_suspension_state(was_suspended: bool) -> void:
 	var suspended: bool = _is_gameplay_suspended()
+	_sync_audio_mute()
 	_arena.set_paused(suspended or _state != State.SIPHON_RUN)
 	if _station_hub != null:
 		_station_hub.set_paused(suspended)

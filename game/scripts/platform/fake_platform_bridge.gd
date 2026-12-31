@@ -69,7 +69,11 @@ func is_rewarded_supported() -> bool:
 func show_rewarded(placement_id: String) -> bool:
 	rewarded_calls.append(placement_id)
 	ad_state_changed.emit("rewarded", "opened")
-	ad_state_changed.emit("rewarded", "rewarded" if rewarded_result else "failed")
+	if rewarded_result:
+		ad_state_changed.emit("rewarded", "rewarded")
+		ad_state_changed.emit("rewarded", "closed")
+	else:
+		ad_state_changed.emit("rewarded", "failed")
 	return rewarded_result
 
 
@@ -96,3 +100,7 @@ func simulate_pause(paused: bool) -> void:
 func simulate_audio_enabled(enabled: bool) -> void:
 	audio_enabled = enabled
 	audio_enabled_changed.emit(enabled)
+
+
+func simulate_ad_state(state: String, ad_type: String = "rewarded") -> void:
+	ad_state_changed.emit(ad_type, state)

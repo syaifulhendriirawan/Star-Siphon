@@ -11,9 +11,6 @@ const PIP_COUNT: int = 5
 const PIP_FILLED_AETHER: Color = Color(0.28, 0.88, 1.0, 1.0)
 const PIP_FILLED_LEGACY: Color = Color(1.0, 0.80, 0.36, 1.0)
 const PIP_EMPTY_COLOR: Color = Color(0.16, 0.24, 0.34, 0.88)
-const COST_AETHER_COLOR: Color = Color(0.56, 0.94, 1.0, 1.0)
-const COST_LEGACY_COLOR: Color = Color(1.0, 0.84, 0.44, 1.0)
-const COST_MAX_COLOR: Color = Color(0.62, 0.72, 0.80, 0.90)
 
 @onready var _currency_label: Label = %CurrencyLabel
 @onready var _close_button: Button = %CloseButton
@@ -36,12 +33,9 @@ var _row_pip_rects: Array[Array] = []
 var _row_filled_counts: Array[int] = [0, 0, 0]
 var _row_containers: Array[Control] = []
 var _tab_buttons: Dictionary[String, Button] = {}
-var _active_tab_style: StyleBoxFlat = null
-var _idle_tab_style: StyleBoxFlat = null
 
 
 func _ready() -> void:
-	_apply_panel_styles()
 	_tab_buttons = {
 		UpgradeCatalog.TAB_RIG: _tab_rig_button,
 		UpgradeCatalog.TAB_RELAY: _tab_relay_button,
@@ -123,6 +117,9 @@ func focus_first_interactive() -> void:
 	var tab_btn: Button = get_tab_button(_active_tab)
 	if tab_btn != null and not tab_btn.disabled:
 		tab_btn.grab_focus()
+		return
+	if _close_button != null and not _close_button.disabled:
+		_close_button.grab_focus()
 
 
 func _cache_row_nodes() -> void:
@@ -138,14 +135,20 @@ func _cache_row_nodes() -> void:
 		var row_panel := _rows_container.get_child(i) as Control
 		if row_panel == null:
 			continue
+		var name_lbl := row_panel.find_child("NameLabel", true, false) as Label
+		var cost_lbl := row_panel.find_child("CostLabel", true, false) as Label
+		var stat_lbl := row_panel.find_child("StatLabel", true, false) as Label
+		var buy_btn := row_panel.find_child("BuyButton", true, false) as Button
+		var pip_box := row_panel.find_child("PipBox", true, false) as HBoxContainer
+		if name_lbl == null or cost_lbl == null or stat_lbl == null or buy_btn == null or pip_box == null:
+			continue
+		var row_idx: int = _row_buy_buttons.size()
 		_row_containers.append(row_panel)
-		_row_name_labels.append(row_panel.get_node("RowHBox/InfoVBox/TopLine/NameLabel") as Label)
-		_row_cost_labels.append(row_panel.get_node("RowHBox/InfoVBox/TopLine/CostLabel") as Label)
-		_row_stat_labels.append(row_panel.get_node("RowHBox/InfoVBox/BottomLine/StatLabel") as Label)
-		var buy_btn := row_panel.get_node("RowHBox/BuyButton") as Button
+		_row_name_labels.append(name_lbl)
+		_row_cost_labels.append(cost_lbl)
+		_row_stat_labels.append(stat_lbl)
 		_row_buy_buttons.append(buy_btn)
-		buy_btn.pressed.connect(_on_buy_button_pressed.bind(i))
-		var pip_box := row_panel.get_node("RowHBox/InfoVBox/BottomLine/PipBox") as HBoxContainer
+		buy_btn.pressed.connect(_on_buy_button_pressed.bind(row_idx))
 		var pips: Array[ColorRect] = []
 		for j: int in range(pip_box.get_child_count()):
 			var pip_rect := pip_box.get_child(j) as ColorRect
@@ -154,61 +157,21 @@ func _cache_row_nodes() -> void:
 		_row_pip_rects.append(pips)
 
 
-func _apply_panel_styles() -> void:
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.04, 0.07, 0.13, 0.94)
-	bg.border_color = Color(0.28, 0.78, 0.94, 0.78)
-	bg.set_border_width_all(2)
-	bg.set_corner_radius_all(8)
-	bg.content_margin_left = 10.0
-	bg.content_margin_right = 10.0
-	bg.content_margin_top = 6.0
-	bg.content_margin_bottom = 6.0
-	add_theme_stylebox_override("panel", bg)
-
-	var row_box := StyleBoxFlat.new()
-	row_box.bg_color = Color(0.08, 0.13, 0.22, 0.86)
-	row_box.border_color = Color(0.20, 0.36, 0.50, 0.58)
-	row_box.set_border_width_all(1)
-	row_box.set_corner_radius_all(5)
-	row_box.content_margin_left = 8.0
-	row_box.content_margin_right = 8.0
-	row_box.content_margin_top = 4.0
-	row_box.content_margin_bottom = 4.0
-	if _rows_container != null:
-		for child: Node in _rows_container.get_children():
-			if child is PanelContainer:
-				(child as PanelContainer).add_theme_stylebox_override("panel", row_box)
-
-	_active_tab_style = StyleBoxFlat.new()
-	_active_tab_style.bg_color = Color(0.14, 0.34, 0.50, 0.98)
-	_active_tab_style.border_color = Color(0.50, 0.94, 1.0, 0.95)
-	_active_tab_style.set_border_width_all(2)
-	_active_tab_style.set_corner_radius_all(4)
-	_active_tab_style.content_margin_left = 6.0
-	_active_tab_style.content_margin_right = 6.0
-	_active_tab_style.content_margin_top = 3.0
-	_active_tab_style.content_margin_bottom = 3.0
-
-	_idle_tab_style = _active_tab_style.duplicate() as StyleBoxFlat
-	_idle_tab_style.bg_color = Color(0.08, 0.14, 0.23, 0.90)
-	_idle_tab_style.border_color = Color(0.26, 0.44, 0.58, 0.65)
-	_idle_tab_style.set_border_width_all(1)
-
-
 func _refresh_view() -> void:
 	if _currency_label == null:
 		return
 	var controls_blocked: bool = _is_paused or _is_striking
-	var is_legacy_tab: bool = _active_tab == UpgradeCatalog.TAB_LEGACY
 	var aether: int = _economy_state.aether_energy if _economy_state != null else 0
 	var legacy: int = _economy_state.legacy_points if _economy_state != null else 0
-	if is_legacy_tab:
+	if _active_tab == UpgradeCatalog.TAB_LEGACY:
 		_currency_label.text = "LEGACY: %d" % legacy
-		_currency_label.add_theme_color_override("font_color", COST_LEGACY_COLOR)
+		_currency_label.theme_type_variation = &"UpgradeHeaderLegacyLabel"
+	elif _active_tab == UpgradeCatalog.TAB_BIO:
+		_currency_label.text = "AETHER: %d | LEGACY: %d" % [aether, legacy]
+		_currency_label.theme_type_variation = &"UpgradeHeaderAetherLabel"
 	else:
 		_currency_label.text = "AETHER: %d" % aether
-		_currency_label.add_theme_color_override("font_color", COST_AETHER_COLOR)
+		_currency_label.theme_type_variation = &"UpgradeHeaderAetherLabel"
 
 	if _close_button != null:
 		_close_button.disabled = controls_blocked
@@ -217,13 +180,13 @@ func _refresh_view() -> void:
 		var btn: Button = get_tab_button(tab_id)
 		if btn == null:
 			continue
+		var is_active: bool = tab_id == _active_tab
 		btn.disabled = controls_blocked
-		btn.set_pressed_no_signal(tab_id == _active_tab)
-		var style: StyleBoxFlat = _active_tab_style if tab_id == _active_tab else _idle_tab_style
-		if style != null:
-			btn.add_theme_stylebox_override("normal", style)
+		btn.set_pressed_no_signal(is_active)
+		btn.theme_type_variation = &"UpgradeTabActiveButton" if is_active else &"UpgradeTabButton"
 
 	var defs: Array[UpgradeCatalog.UpgradeDef] = UpgradeCatalog.get_upgrades_for_tab(_active_tab)
+	var lost_buy_focus_idx: int = -1
 	for i: int in range(_row_containers.size()):
 		var row_ctrl: Control = _row_containers[i]
 		if i >= defs.size():
@@ -242,18 +205,18 @@ func _refresh_view() -> void:
 			and _economy_state.can_purchase_upgrade(def.id)
 		)
 		var is_legacy_row: bool = def.currency == UpgradeCatalog.CURRENCY_LEGACY
-		_row_name_labels[i].text = def.display_name
+		_row_name_labels[i].text = "%s (PERM)" % def.display_name if def.is_permanent else def.display_name
 		_row_stat_labels[i].text = def.short_stat
 
 		if next_cost < 0:
 			_row_cost_labels[i].text = "MAX"
-			_row_cost_labels[i].add_theme_color_override("font_color", COST_MAX_COLOR)
+			_row_cost_labels[i].theme_type_variation = &"UpgradeCostMaxLabel"
 		elif is_legacy_row:
-			_row_cost_labels[i].text = "%d LEG" % next_cost
-			_row_cost_labels[i].add_theme_color_override("font_color", COST_LEGACY_COLOR)
+			_row_cost_labels[i].text = "%d Legacy" % next_cost
+			_row_cost_labels[i].theme_type_variation = &"UpgradeCostLegacyLabel"
 		else:
 			_row_cost_labels[i].text = "%d" % next_cost
-			_row_cost_labels[i].add_theme_color_override("font_color", COST_AETHER_COLOR)
+			_row_cost_labels[i].theme_type_variation = &"UpgradeCostAetherLabel"
 
 		var filled: int = clampi(level, 0, PIP_COUNT)
 		_row_filled_counts[i] = filled
@@ -265,9 +228,22 @@ func _refresh_view() -> void:
 				pip_rect.color = fill_color if j < filled else PIP_EMPTY_COLOR
 
 		var buy_btn: Button = _row_buy_buttons[i]
+		var had_focus: bool = buy_btn.has_focus()
 		buy_btn.disabled = not can_buy
-		if not can_buy:
+		if not can_buy and had_focus:
+			lost_buy_focus_idx = i
 			buy_btn.release_focus()
+
+	if lost_buy_focus_idx >= 0 and visible and not controls_blocked:
+		_focus_fallback_after_buy(lost_buy_focus_idx)
+
+
+func _focus_fallback_after_buy(_disabled_index: int) -> void:
+	for buy_btn: Button in _row_buy_buttons:
+		if buy_btn != null and buy_btn.visible and not buy_btn.disabled:
+			buy_btn.grab_focus()
+			return
+	focus_first_interactive()
 
 
 func _on_tab_pressed(tab_id: String) -> void:
@@ -286,4 +262,6 @@ func _on_buy_button_pressed(row_index: int) -> void:
 
 
 func _on_close_pressed() -> void:
+	if _is_paused or _is_striking:
+		return
 	close_requested.emit()

@@ -54,6 +54,7 @@ var _is_visible_state: bool = false
 var _strike_affordable: bool = false
 var _is_striking: bool = false
 var _strike_cost: int = 15
+var _strike_credit: int = 15
 var _strikes_fired: int = 0
 var _turbo_unlocked: bool = false
 var _turbo_enabled: bool = false
@@ -64,6 +65,7 @@ var _runs_remaining: int = 3
 var _legacy_points: int = 0
 var _deadline_reached: bool = false
 var _offer_extra_run_ad: bool = false
+var _last_chance_credit: int = 0
 var _fire_button_down: bool = false
 var _fire_touch_indices: Dictionary[int, bool] = {}
 var _charge_progress: float = 0.0
@@ -81,7 +83,7 @@ func _ready() -> void:
 	_fire_beam_button.mouse_exited.connect(_on_fire_button_mouse_exited)
 	if _upgrade_panel != null:
 		_upgrade_panel.upgrade_purchase_requested.connect(_on_upgrade_panel_purchase_requested)
-		_upgrade_panel.close_requested.connect(close_upgrade_panel)
+		_upgrade_panel.close_requested.connect(_on_upgrade_panel_close_requested)
 	if _blackout_overlay != null:
 		_blackout_overlay.extra_run_ad_requested.connect(_on_blackout_extra_run_ad_requested)
 		_blackout_overlay.blackout_requested.connect(_on_blackout_requested)
@@ -194,7 +196,7 @@ func hide_station() -> void:
 	_is_striking = false
 	visible = false
 	_fired_this_hold = false
-	close_upgrade_panel()
+	close_upgrade_panel(false)
 	if _blackout_overlay != null:
 		_blackout_overlay.visible = false
 	_reset_charge()
@@ -247,8 +249,9 @@ func get_charge_progress() -> float:
 	return _charge_progress
 
 
-func set_strike_cost(cost: int) -> void:
+func set_strike_cost(cost: int, credit: int = -1) -> void:
 	_strike_cost = maxi(1, cost)
+	_strike_credit = _strike_cost if credit < 0 else maxi(_strike_cost, credit)
 	_update_charge_ui()
 
 
@@ -269,7 +272,7 @@ func play_orbital_strike(
 ) -> bool:
 	if _presenter == null:
 		return false
-	close_upgrade_panel()
+	close_upgrade_panel(false)
 	_is_striking = true
 	_layout_orbital_rig()
 	_sync_controls()
@@ -327,20 +330,14 @@ func set_quota_state(
 func set_deadline_state(
 	deadline_reached: bool,
 	last_chance_strike_available: bool,
-	offer_extra_run_ad: bool
+	offer_extra_run_ad: bool,
+	last_chance_credit: int = 0
 ) -> void:
 	_deadline_reached = deadline_reached
 	_offer_extra_run_ad = offer_extra_run_ad
+	_last_chance_credit = maxi(0, last_chance_credit)
 	if _blackout_overlay != null:
-		_blackout_overlay.configure_state(
-			deadline_reached,
-			_quota_paid,
-			_quota_target,
-			last_chance_strike_available,
-			offer_extra_run_ad,
-			_is_paused,
-			_is_striking
-		)
+		_sync_blackout_overlay()
 	_sync_controls()
 
 
@@ -355,15 +352,26 @@ func open_upgrade_panel() -> void:
 	_upgrade_panel.visible = true
 	if _upgrades_button != null:
 		_upgrades_button.set_pressed_no_signal(true)
+	_sync_blackout_overlay()
 	_layout_orbital_rig()
 	_upgrade_panel.set_interaction_state(_is_paused, _is_striking)
+	_upgrade_panel.focus_first_interactive()
 
 
-func close_upgrade_panel() -> void:
+func close_upgrade_panel(restore_focus: bool = true) -> void:
+	var was_open: bool = _upgrade_panel != null and _upgrade_panel.visible
 	if _upgrade_panel != null:
 		_upgrade_panel.visible = false
 	if _upgrades_button != null:
 		_upgrades_button.set_pressed_no_signal(false)
+	if was_open:
+		_sync_blackout_overlay()
+	if restore_focus:
+		_focus_primary_button()
+
+
+func focus_current_primary() -> void:
+	_focus_primary_button()
 
 
 func set_last_run_receipt(result: SiphonRunResult, aether_gained: int) -> void:
@@ -502,8 +510,8 @@ func _layout_orbital_rig() -> void:
 		_blackout_overlay.size = Vector2(pivot_size.x, band_height)
 	if _upgrade_panel != null:
 		var panel_min: Vector2 = _upgrade_panel.get_combined_minimum_size()
-		var panel_h: float = maxf(_upgrade_panel.size.y, panel_min.y)
-		var panel_w: float = maxf(360.0, panel_min.x)
+		var panel_h: float = clampf(panel_min.y, 0.0, band_height)
+		var panel_w: float = clampf(maxf(360.0, panel_min.x), 0.0, maxf(0.0, pivot_size.x - 32.0))
 		_upgrade_panel.anchor_left = 0.0
 		_upgrade_panel.anchor_right = 0.0
 		_upgrade_panel.anchor_top = 0.0
@@ -573,13 +581,18 @@ func _focus_primary_button() -> void:
 	var active: bool = _is_visible_state and not _is_paused and not _is_striking
 	if not active or not is_inside_tree():
 		return
+	if _upgrade_panel != null and _upgrade_panel.visible:
+		_upgrade_panel.focus_first_interactive()
+		return
 	var target_btn: Button = null
 	if _strike_affordable:
 		target_btn = _fire_beam_button
 	elif _runs_remaining > 0:
 		target_btn = _launch_run_button
 	elif _blackout_overlay != null and _blackout_overlay.visible:
-		target_btn = _blackout_overlay.get_blackout_button()
+		target_btn = _blackout_overlay.get_primary_button()
+	elif _upgrades_button != null and not _upgrades_button.disabled:
+		target_btn = _upgrades_button
 	if target_btn != null and not target_btn.disabled:
 		target_btn.grab_focus()
 
@@ -624,14 +637,16 @@ func _sync_controls() -> void:
 func _sync_blackout_overlay() -> void:
 	if _blackout_overlay == null:
 		return
+	var panel_open: bool = _upgrade_panel != null and _upgrade_panel.visible
 	_blackout_overlay.configure_state(
-		_deadline_reached,
+		_deadline_reached and not panel_open,
 		_quota_paid,
 		_quota_target,
 		_strike_affordable,
 		_offer_extra_run_ad,
 		_is_paused,
-		_is_striking
+		_is_striking,
+		_last_chance_credit
 	)
 
 
@@ -656,6 +671,8 @@ func _update_charge_ui() -> void:
 	if _fire_beam_button != null:
 		if _charge_progress > 0.0:
 			_fire_beam_button.text = "CHARGING %d%%" % roundi(_charge_progress * 100.0)
+		elif _strike_credit > _strike_cost:
+			_fire_beam_button.text = "FIRE %d (->%d)" % [_strike_cost, _strike_credit]
 		else:
 			_fire_beam_button.text = "HOLD TO FIRE (%d)" % _strike_cost
 
@@ -726,7 +743,7 @@ func _release_station_focus() -> void:
 func _on_launch_run_pressed() -> void:
 	if _is_paused or not _is_visible_state or _is_striking or _runs_remaining <= 0:
 		return
-	close_upgrade_panel()
+	close_upgrade_panel(false)
 	launch_run_requested.emit()
 
 
@@ -734,9 +751,13 @@ func _on_upgrades_button_pressed() -> void:
 	if _is_paused or not _is_visible_state or _is_striking:
 		return
 	if _upgrade_panel != null and _upgrade_panel.visible:
-		close_upgrade_panel()
+		close_upgrade_panel(true)
 	else:
 		open_upgrade_panel()
+
+
+func _on_upgrade_panel_close_requested() -> void:
+	close_upgrade_panel(true)
 
 
 func _on_upgrade_panel_purchase_requested(upgrade_id: String) -> void:
@@ -748,7 +769,7 @@ func _on_blackout_extra_run_ad_requested() -> void:
 
 
 func _on_blackout_requested() -> void:
-	close_upgrade_panel()
+	close_upgrade_panel(false)
 	blackout_requested.emit()
 
 

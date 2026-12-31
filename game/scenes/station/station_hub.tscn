@@ -209,9 +209,9 @@ anchors_preset = 10
 anchor_right = 1.0
 grow_horizontal = 2
 mouse_filter = 2
-theme_override_constants/margin_left = 16
+theme_override_constants/margin_left = 8
 theme_override_constants/margin_top = 8
-theme_override_constants/margin_right = 16
+theme_override_constants/margin_right = 8
 theme_override_constants/margin_bottom = 4
 
 [node name="TopVBox" type="VBoxContainer" parent="StationRoot/TopMargin"]
@@ -222,11 +222,12 @@ theme_override_constants/separation = 4
 [node name="TopBar" type="HBoxContainer" parent="StationRoot/TopMargin/TopVBox"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="AetherPanel" type="PanelContainer" parent="StationRoot/TopMargin/TopVBox/TopBar"]
 layout_mode = 2
 mouse_filter = 2
+theme_type_variation = &"StationTopPanel"
 
 [node name="AetherLabel" type="Label" parent="StationRoot/TopMargin/TopVBox/TopBar/AetherPanel"]
 unique_name_in_owner = true
@@ -239,6 +240,7 @@ vertical_alignment = 1
 [node name="LegacyPanel" type="PanelContainer" parent="StationRoot/TopMargin/TopVBox/TopBar"]
 layout_mode = 2
 mouse_filter = 2
+theme_type_variation = &"StationTopPanel"
 
 [node name="LegacyLabel" type="Label" parent="StationRoot/TopMargin/TopVBox/TopBar/LegacyPanel"]
 unique_name_in_owner = true
@@ -251,6 +253,7 @@ vertical_alignment = 1
 [node name="StrikesPanel" type="PanelContainer" parent="StationRoot/TopMargin/TopVBox/TopBar"]
 layout_mode = 2
 mouse_filter = 2
+theme_type_variation = &"StationTopPanel"
 
 [node name="StrikesLabel" type="Label" parent="StationRoot/TopMargin/TopVBox/TopBar/StrikesPanel"]
 unique_name_in_owner = true
@@ -268,6 +271,7 @@ mouse_filter = 2
 [node name="ProgressPanel" type="PanelContainer" parent="StationRoot/TopMargin/TopVBox/TopBar"]
 layout_mode = 2
 mouse_filter = 2
+theme_type_variation = &"StationTopPanel"
 
 [node name="ProgressLabel" type="Label" parent="StationRoot/TopMargin/TopVBox/TopBar/ProgressPanel"]
 unique_name_in_owner = true
@@ -285,11 +289,12 @@ mouse_filter = 2
 [node name="SubTopBar" type="HBoxContainer" parent="StationRoot/TopMargin/TopVBox/ReceiptRow"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 6
 
 [node name="QuotaPanel" type="PanelContainer" parent="StationRoot/TopMargin/TopVBox/ReceiptRow/SubTopBar"]
 layout_mode = 2
 mouse_filter = 2
+theme_type_variation = &"StationTopPanel"
 
 [node name="QuotaLabel" type="Label" parent="StationRoot/TopMargin/TopVBox/ReceiptRow/SubTopBar/QuotaPanel"]
 unique_name_in_owner = true
@@ -303,6 +308,7 @@ vertical_alignment = 1
 [node name="ReceiptPanel" type="PanelContainer" parent="StationRoot/TopMargin/TopVBox/ReceiptRow/SubTopBar"]
 layout_mode = 2
 mouse_filter = 2
+theme_type_variation = &"StationTopPanel"
 
 [node name="ReceiptLabel" type="Label" parent="StationRoot/TopMargin/TopVBox/ReceiptRow/SubTopBar/ReceiptPanel"]
 unique_name_in_owner = true

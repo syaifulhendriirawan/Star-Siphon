@@ -191,16 +191,18 @@ func project_orbital_strike(
 	}
 
 
+func record_peak_restoration() -> void:
+	best_restoration_pct = maxf(best_restoration_pct, clampf(planet_restoration, 0.0, 1.0))
+
+
 func apply_quota_credit(credit: int) -> Array[Dictionary]:
 	var completions: Array[Dictionary] = []
 	var remaining_credit: int = maxi(0, credit)
 	var resonance_lvl: int = get_upgrade_level(UpgradeCatalog.ID_LEGACY_RESONANCE_GAIN)
 	while remaining_credit > 0:
-		var q_needed: int = maxi(0, quota_target - quota_paid)
+		var q_needed: int = _get_needed_for_quota(quota_paid, quota_target)
 		if q_needed <= 0:
-			quota_index += 1
-			quota_paid = 0
-			quota_target = UpgradeCatalog.get_quota_target(quota_index)
+			_advance_quota_slot()
 			continue
 		if remaining_credit < q_needed:
 			quota_paid += remaining_credit
@@ -210,19 +212,19 @@ func apply_quota_credit(credit: int) -> Array[Dictionary]:
 		var completed_index: int = quota_index
 		var legacy_gained: int = UpgradeCatalog.get_legacy_reward(completed_index, resonance_lvl)
 		legacy_points += legacy_gained
-		quota_index += 1
-		quota_paid = 0
-		quota_target = UpgradeCatalog.get_quota_target(quota_index)
+		_advance_quota_slot()
 		runs_remaining = UpgradeCatalog.RUNS_PER_QUOTA
+		extra_run_ad_used = false
 		completions.append({
 			"quota_index": completed_index,
 			"legacy_gained": legacy_gained,
 		})
+	record_peak_restoration()
 	return completions
 
 
 func reset_cycle_for_blackout() -> void:
-	best_restoration_pct = maxf(best_restoration_pct, clampf(planet_restoration, 0.0, 1.0))
+	record_peak_restoration()
 	quota_index = 1
 	quota_target = UpgradeCatalog.get_quota_target(1)
 	quota_paid = 0
@@ -276,47 +278,47 @@ func to_save_dict() -> Dictionary:
 	}
 
 
-func from_save_dict(data: Dictionary) -> void:
+func from_save_dict(data: Dictionary) -> bool:
+	var raw_version: Variant = data.get("schema_version", SAVE_SCHEMA_VERSION)
+	if not _is_number(raw_version):
+		return false
+	var schema_ver: int = int(raw_version)
+	if schema_ver < 1 or schema_ver > SAVE_SCHEMA_VERSION:
+		return false
+	var raw_cycle: Variant = data.get("cycle", null)
+	var raw_permanent: Variant = data.get("permanent", null)
+	if not (raw_cycle is Dictionary) or not (raw_permanent is Dictionary):
+		return false
+
+	var cycle: Dictionary = raw_cycle as Dictionary
+	var permanent: Dictionary = raw_permanent as Dictionary
 	_init_upgrade_maps()
-	var cycle: Dictionary = data.get("cycle", {}) as Dictionary
-	var permanent: Dictionary = data.get("permanent", {}) as Dictionary
 
-	quota_index = maxi(1, int(cycle.get("quota_index", 1)))
+	quota_index = maxi(1, _read_int(cycle, "quota_index", 1))
 	quota_target = UpgradeCatalog.get_quota_target(quota_index)
-	quota_paid = clampi(int(cycle.get("quota_paid", 0)), 0, maxi(0, quota_target - 1))
-	runs_remaining = clampi(int(cycle.get("runs_remaining", UpgradeCatalog.RUNS_PER_QUOTA)), 0, UpgradeCatalog.RUNS_PER_QUOTA + 1)
-	extra_run_ad_used = bool(cycle.get("extra_run_ad_used", false))
-	aether_energy = maxi(0, int(cycle.get("aether_energy", 0)))
-
-	var raw_base: Variant = cycle.get("base_upgrade_levels", {})
-	if raw_base is Dictionary:
-		var base_dict: Dictionary = raw_base as Dictionary
-		for id: String in UpgradeCatalog.BASE_AETHER_IDS:
-			var def: UpgradeCatalog.UpgradeDef = UpgradeCatalog.get_upgrade_def(id)
-			var max_lvl: int = def.max_level if def != null else 0
-			base_upgrade_levels[id] = clampi(int(base_dict.get(id, 0)), 0, max_lvl)
+	quota_paid = clampi(_read_int(cycle, "quota_paid", 0), 0, maxi(0, quota_target - 1))
+	runs_remaining = clampi(_read_int(cycle, "runs_remaining", UpgradeCatalog.RUNS_PER_QUOTA), 0, UpgradeCatalog.RUNS_PER_QUOTA + 1)
+	extra_run_ad_used = _read_bool(cycle, "extra_run_ad_used", false)
+	aether_energy = maxi(0, _read_int(cycle, "aether_energy", 0))
+	_load_clamped_levels(cycle.get("base_upgrade_levels", {}), UpgradeCatalog.BASE_AETHER_IDS, base_upgrade_levels)
 
 	active_perks = _read_string_array(cycle.get("active_perks", []))
-	strikes_fired_count = maxi(0, int(cycle.get("strikes_fired_count", 0)))
-	turbo_strike_unlocked = bool(cycle.get("turbo_strike_unlocked", strikes_fired_count >= UpgradeCatalog.TURBO_UNLOCK_STRIKE_COUNT))
-	turbo_strike_enabled = turbo_strike_unlocked and bool(cycle.get("turbo_strike_enabled", false))
-	planet_restoration = clampf(float(cycle.get("planet_restoration", 0.0)), 0.0, 1.0)
-	nebula_depletion = clampf(float(cycle.get("nebula_depletion", 0.0)), 0.0, 1.0)
-	endless_mode = bool(cycle.get("endless_mode", false))
+	strikes_fired_count = maxi(0, _read_int(cycle, "strikes_fired_count", 0))
+	turbo_strike_unlocked = _read_bool(cycle, "turbo_strike_unlocked", strikes_fired_count >= UpgradeCatalog.TURBO_UNLOCK_STRIKE_COUNT)
+	turbo_strike_enabled = turbo_strike_unlocked and _read_bool(cycle, "turbo_strike_enabled", false)
+	planet_restoration = clampf(_read_float(cycle, "planet_restoration", 0.0), 0.0, 1.0)
+	nebula_depletion = clampf(_read_float(cycle, "nebula_depletion", 0.0), 0.0, 1.0)
+	endless_mode = _read_bool(cycle, "endless_mode", false)
 
-	legacy_points = maxi(0, int(permanent.get("legacy_points", 0)))
-	var raw_legacy: Variant = permanent.get("legacy_upgrade_levels", {})
-	if raw_legacy is Dictionary:
-		var legacy_dict: Dictionary = raw_legacy as Dictionary
-		for id: String in UpgradeCatalog.LEGACY_IDS:
-			var def: UpgradeCatalog.UpgradeDef = UpgradeCatalog.get_upgrade_def(id)
-			var max_lvl: int = def.max_level if def != null else 0
-			legacy_upgrade_levels[id] = clampi(int(legacy_dict.get(id, 0)), 0, max_lvl)
+	legacy_points = maxi(0, _read_int(permanent, "legacy_points", 0))
+	_load_clamped_levels(permanent.get("legacy_upgrade_levels", {}), UpgradeCatalog.LEGACY_IDS, legacy_upgrade_levels)
 
 	discovered_biomes = _read_string_array(permanent.get("discovered_biomes", []))
-	best_restoration_pct = clampf(float(permanent.get("best_restoration_pct", 0.0)), 0.0, 1.0)
-	act1_completed = bool(permanent.get("act1_completed", false))
+	best_restoration_pct = clampf(_read_float(permanent, "best_restoration_pct", 0.0), 0.0, 1.0)
+	record_peak_restoration()
+	act1_completed = _read_bool(permanent, "act1_completed", false)
 	seen_narrative_beats = _read_string_array(permanent.get("seen_narrative_beats", []))
+	return true
 
 
 func _compute_world_gains_for_credit(credit: int) -> Vector2:
@@ -328,7 +330,7 @@ func _compute_world_gains_for_credit(credit: int) -> Vector2:
 	var rest_gain: float = 0.0
 	var depl_gain: float = 0.0
 	while remaining_credit > 0:
-		var q_needed: int = maxi(0, sim_target - sim_paid)
+		var q_needed: int = _get_needed_for_quota(sim_paid, sim_target)
 		if q_needed <= 0:
 			sim_index += 1
 			sim_paid = 0
@@ -345,6 +347,52 @@ func _compute_world_gains_for_credit(credit: int) -> Vector2:
 			sim_paid = 0
 			sim_target = UpgradeCatalog.get_quota_target(sim_index)
 	return Vector2(rest_gain, depl_gain)
+
+
+func _get_needed_for_quota(paid: int, target: int) -> int:
+	return maxi(0, target - paid)
+
+
+func _advance_quota_slot() -> void:
+	quota_index += 1
+	quota_paid = 0
+	quota_target = UpgradeCatalog.get_quota_target(quota_index)
+
+
+func _load_clamped_levels(raw: Variant, ids: Array[String], target: Dictionary[String, int]) -> void:
+	if not (raw is Dictionary):
+		return
+	var source: Dictionary = raw as Dictionary
+	for id: String in ids:
+		var def: UpgradeCatalog.UpgradeDef = UpgradeCatalog.get_upgrade_def(id)
+		var max_lvl: int = def.max_level if def != null else 0
+		target[id] = clampi(_read_int(source, id, 0), 0, max_lvl)
+
+
+func _is_number(value: Variant) -> bool:
+	var t: int = typeof(value)
+	return t == TYPE_INT or t == TYPE_FLOAT
+
+
+func _read_int(dict: Dictionary, key: String, fallback: int) -> int:
+	var v: Variant = dict.get(key, fallback)
+	if _is_number(v) and is_finite(float(v)):
+		return int(v)
+	return fallback
+
+
+func _read_float(dict: Dictionary, key: String, fallback: float) -> float:
+	var v: Variant = dict.get(key, fallback)
+	if _is_number(v) and is_finite(float(v)):
+		return float(v)
+	return fallback
+
+
+func _read_bool(dict: Dictionary, key: String, fallback: bool) -> bool:
+	var v: Variant = dict.get(key, fallback)
+	if typeof(v) == TYPE_BOOL:
+		return bool(v)
+	return fallback
 
 
 func _init_upgrade_maps() -> void:
