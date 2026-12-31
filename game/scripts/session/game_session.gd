@@ -9,6 +9,7 @@ enum State {
 	SIPHON_RUN,
 	STATION_HUB,
 	ORBITAL_STRIKE,
+	PERK_DRAFT,
 	BLACKOUT,
 }
 
@@ -19,6 +20,9 @@ signal aether_energy_changed(total: int)
 signal legacy_points_changed(total: int)
 signal quota_changed(quota_index: int, quota_paid: int, quota_target: int, runs_remaining: int)
 signal quota_paid_completed(quota_index: int, legacy_gained: int)
+signal perk_draft_opened(options: Array[String], pending_count: int)
+signal perk_selected(perk_id: String, stacks: int)
+signal biome_discovered(biome_id: String)
 signal upgrade_purchased(upgrade_id: String, new_level: int)
 signal blackout_triggered()
 signal orbital_strike_completed(
@@ -41,6 +45,7 @@ var _state: State = State.TITLE
 var _economy := EconomyState.new()
 var _last_run_result: SiphonRunResult = null
 var _last_aether_gained: int = 0
+var _last_emergency_warp_bonus: int = 0
 var _pending_strike: Dictionary = {}
 var _game_ready_notified: bool = false
 var _gameplay_session_notified: bool = false
@@ -71,7 +76,7 @@ func _exit_tree() -> void:
 
 
 func start_siphon_run(duration_override: float = -1.0) -> void:
-	if _state == State.ORBITAL_STRIKE or _is_gameplay_suspended():
+	if _state == State.ORBITAL_STRIKE or _state == State.PERK_DRAFT or _is_gameplay_suspended():
 		return
 	if _economy.runs_remaining <= 0:
 		return
@@ -116,6 +121,44 @@ func get_runs_remaining() -> int:
 	return _economy.runs_remaining
 
 
+func get_pending_perk_drafts() -> int:
+	return _economy.pending_perk_drafts
+
+
+func get_current_draft_options() -> Array[String]:
+	return _economy.current_draft_options.duplicate()
+
+
+func get_perk_stacks(perk_id: String) -> int:
+	return _economy.get_perk_stacks(perk_id)
+
+
+func get_discovered_biomes() -> Array[String]:
+	return _economy.discovered_biomes.duplicate()
+
+
+func select_perk(perk_id: String) -> bool:
+	if _state != State.PERK_DRAFT or _is_gameplay_suspended():
+		return false
+	var res: Dictionary = _economy.apply_perk_choice(perk_id)
+	if not bool(res["accepted"]):
+		return false
+	_apply_economy_modifiers()
+	perk_selected.emit(perk_id, int(res["stacks"]))
+	if bool(res["newly_discovered"]):
+		biome_discovered.emit(str(res["biome_id"]))
+	if _economy.pending_perk_drafts > 0:
+		_open_next_perk_draft(true)
+	else:
+		_set_state(State.STATION_HUB)
+		if _station_hub != null:
+			_station_hub.close_perk_draft(false)
+		_sync_station_full_ui()
+		if _station_hub != null:
+			_station_hub.focus_current_primary()
+	return true
+
+
 func is_extra_run_ad_used() -> bool:
 	return _economy.extra_run_ad_used
 
@@ -156,6 +199,7 @@ func trigger_blackout() -> bool:
 	_economy.reset_cycle_for_blackout()
 	_last_run_result = null
 	_last_aether_gained = 0
+	_last_emergency_warp_bonus = 0
 	_apply_economy_modifiers()
 	if _arena != null:
 		_arena.set_nebula_depletion(0.0)
@@ -185,6 +229,34 @@ func import_save_snapshot(data: Dictionary) -> bool:
 	if _arena != null:
 		_arena.set_nebula_depletion(_economy.nebula_depletion)
 	_sync_station_full_ui()
+	if _economy.pending_perk_drafts > 0 and _state in [State.TITLE, State.SIPHON_RUN, State.STATION_HUB, State.PERK_DRAFT]:
+		if _state == State.TITLE or _state == State.SIPHON_RUN:
+			if _arena != null:
+				_arena.set_paused(true)
+				_arena.visible = false
+			if _hud != null:
+				_hud.show_station_mode()
+			_notify_gameplay_stop_if_needed()
+			if _station_hub != null:
+				_station_hub.open_station(
+					_economy.aether_energy,
+					null,
+					0,
+					_is_gameplay_suspended(),
+					get_orbital_strike_cost(),
+					_economy.strikes_fired_count,
+					_economy.turbo_strike_unlocked,
+					is_turbo_strike_enabled(),
+					_economy.planet_restoration,
+					_economy.nebula_depletion,
+					can_afford_orbital_strike()
+				)
+				_sync_station_economy_ui()
+		_open_next_perk_draft(false)
+	elif _economy.pending_perk_drafts <= 0 and _state == State.PERK_DRAFT:
+		_set_state(State.STATION_HUB)
+		if _station_hub != null:
+			_station_hub.close_perk_draft(true)
 	return true
 
 
@@ -262,10 +334,15 @@ func fire_orbital_strike(energy_amount: int = -1) -> bool:
 		if not started:
 			_commit_orbital_strike(spend, credit, target_rest, target_depl)
 			_pending_strike.clear()
-			_set_state(State.STATION_HUB)
+			if _economy.pending_perk_drafts > 0:
+				_open_next_perk_draft(true)
+			else:
+				_set_state(State.STATION_HUB)
 		return true
 	_commit_orbital_strike(spend, credit, target_rest, target_depl)
 	_pending_strike.clear()
+	if _economy.pending_perk_drafts > 0:
+		_open_next_perk_draft(true)
 	return true
 
 
@@ -290,7 +367,7 @@ func is_turbo_strike_enabled() -> bool:
 
 
 func set_turbo_strike_enabled(enabled: bool) -> void:
-	if _state == State.ORBITAL_STRIKE or _is_gameplay_suspended():
+	if _state == State.ORBITAL_STRIKE or _state == State.PERK_DRAFT or _is_gameplay_suspended():
 		return
 	if not _economy.turbo_strike_unlocked:
 		_economy.turbo_strike_enabled = false
@@ -310,6 +387,10 @@ func get_shard_to_aether_ratio() -> float:
 
 func get_last_aether_gained() -> int:
 	return _last_aether_gained
+
+
+func get_last_emergency_warp_bonus() -> int:
+	return _last_emergency_warp_bonus
 
 
 func get_station_hub() -> StationHub:
@@ -383,19 +464,30 @@ func _sync_device_type() -> void:
 
 
 func _apply_economy_modifiers() -> void:
-	if _arena == null:
-		return
-	_arena.run_duration = _economy.get_effective_run_duration()
-	var rig: MiningRig = _arena.get_mining_rig()
-	if rig != null:
-		rig.base_laser_dps = _economy.get_effective_laser_dps()
-		rig.bonus_laser_width = _economy.get_effective_laser_width_bonus()
-		rig.max_siphon_heat = _economy.get_effective_max_heat()
-		rig.heat_cool_rate = _economy.get_effective_heat_cool_rate()
-		rig.max_shield = _economy.get_effective_max_shield()
-		rig.base_magnet_radius = _economy.get_effective_magnet_radius()
-		rig.boost_dps_multiplier = _economy.get_effective_boost_dps_mult()
-		rig.boost_range_multiplier = _economy.get_effective_boost_range_mult()
+	if _arena != null:
+		_arena.run_duration = _economy.get_effective_run_duration()
+		_arena.crystal_forest_stacks = _economy.get_perk_stacks(PerkCatalog.ID_CRYSTAL_FOREST)
+		_arena.ion_aurora_stacks = _economy.get_perk_stacks(PerkCatalog.ID_ION_AURORA)
+		_arena.overcharge_chain_stacks = _economy.get_perk_stacks(PerkCatalog.ID_OVERCHARGE_CHAIN)
+		_arena.magnetic_surge_stacks = _economy.get_perk_stacks(PerkCatalog.ID_MAGNETIC_SURGE)
+		var vent_stacks: int = _economy.get_perk_stacks(PerkCatalog.ID_SHOCKWAVE_VENT)
+		var rig: MiningRig = _arena.get_mining_rig()
+		if rig != null:
+			rig.base_laser_dps = _economy.get_effective_laser_dps()
+			rig.bonus_laser_width = _economy.get_effective_laser_width_bonus()
+			rig.max_siphon_heat = _economy.get_effective_max_heat()
+			rig.heat_cool_rate = _economy.get_effective_heat_cool_rate()
+			rig.heat_vent_radius_multiplier = PerkCatalog.get_shockwave_vent_radius_mult(vent_stacks)
+			rig.heat_vent_damage_multiplier = PerkCatalog.get_shockwave_vent_damage_mult(vent_stacks)
+			rig.magnetic_surge_active = _arena.magnetic_surge_stacks > 0
+			rig.max_shield = _economy.get_effective_max_shield()
+			rig.base_magnet_radius = _economy.get_effective_magnet_radius()
+			rig.boost_dps_multiplier = _economy.get_effective_boost_dps_mult()
+			rig.boost_range_multiplier = _economy.get_effective_boost_range_mult()
+	if _station_hub != null:
+		var cf_active: float = 1.0 if _economy.has_biome_active(PerkCatalog.BIOME_CRYSTAL_FOREST) else 0.0
+		var ia_active: float = 1.0 if _economy.has_biome_active(PerkCatalog.BIOME_ION_AURORA) else 0.0
+		_station_hub.set_biome_visuals(cf_active, ia_active)
 
 
 func _connect_signals() -> void:
@@ -416,6 +508,7 @@ func _connect_signals() -> void:
 		_station_hub.upgrade_purchase_requested.connect(_on_station_upgrade_purchase_requested)
 		_station_hub.extra_run_ad_requested.connect(_on_station_extra_run_ad_requested)
 		_station_hub.blackout_requested.connect(_on_station_blackout_requested)
+		_station_hub.perk_selected_requested.connect(_on_station_perk_selected_requested)
 	if _services != null:
 		if not _services.pause_changed.is_connected(_on_platform_pause_changed):
 			_services.pause_changed.connect(_on_platform_pause_changed)
@@ -493,7 +586,14 @@ func _on_hud_heat_vent_requested() -> void:
 
 func _on_arena_run_finished(result: SiphonRunResult) -> void:
 	_last_run_result = result
-	var gained: int = maxi(0, int(round(float(result.star_shards_collected) * get_shard_to_aether_ratio())))
+	var base_gained: int = maxi(0, int(round(float(result.star_shards_collected) * get_shard_to_aether_ratio())))
+	var emergency_bonus: int = (
+		_economy.get_emergency_warp_bonus(base_gained)
+		if result.end_reason == SiphonRunResult.EndReason.SHIELD_DEPLETED
+		else 0
+	)
+	var gained: int = base_gained + emergency_bonus
+	_last_emergency_warp_bonus = emergency_bonus
 	_last_aether_gained = gained
 	_economy.aether_energy += gained
 	_economy.runs_remaining = maxi(0, _economy.runs_remaining - 1)
@@ -513,7 +613,8 @@ func _on_arena_run_finished(result: SiphonRunResult) -> void:
 			is_turbo_strike_enabled(),
 			_economy.planet_restoration,
 			_economy.nebula_depletion,
-			can_afford_orbital_strike()
+			can_afford_orbital_strike(),
+			emergency_bonus
 		)
 		_sync_station_economy_ui()
 	_notify_gameplay_stop_if_needed()
@@ -535,6 +636,8 @@ func _commit_orbital_strike(
 	if _economy.strikes_fired_count >= TURBO_UNLOCK_STRIKE_COUNT:
 		_economy.turbo_strike_unlocked = true
 	var completions: Array[Dictionary] = _economy.apply_quota_credit(credit_amount)
+	if not completions.is_empty():
+		_economy.pending_perk_drafts += completions.size()
 	if _arena != null:
 		_arena.set_nebula_depletion(_economy.nebula_depletion)
 	_sync_station_full_ui()
@@ -574,6 +677,9 @@ func _on_station_strike_finished() -> void:
 			float(_pending_strike["target_depletion"])
 		)
 	_pending_strike.clear()
+	if _economy.pending_perk_drafts > 0:
+		_open_next_perk_draft(true)
+		return
 	if _state == State.ORBITAL_STRIKE:
 		_set_state(State.STATION_HUB)
 	if _station_hub != null:
@@ -581,6 +687,23 @@ func _on_station_strike_finished() -> void:
 		_station_hub.set_strike_affordable(can_afford_orbital_strike())
 		_sync_station_economy_ui()
 		_station_hub.focus_current_primary()
+
+
+func _open_next_perk_draft(emit_opened: bool) -> void:
+	var options: Array[String] = _economy.prepare_perk_draft()
+	if options.is_empty():
+		_economy.pending_perk_drafts = 0
+		_set_state(State.STATION_HUB)
+		_sync_station_full_ui()
+		if _station_hub != null:
+			_station_hub.focus_current_primary()
+		return
+	_set_state(State.PERK_DRAFT)
+	_sync_station_economy_ui()
+	if _station_hub != null:
+		_station_hub.open_perk_draft(options.duplicate(), _economy.pending_perk_drafts, _economy)
+	if emit_opened:
+		perk_draft_opened.emit(options.duplicate(), _economy.pending_perk_drafts)
 
 
 func _emit_quota_changed() -> void:
@@ -646,6 +769,10 @@ func _on_station_extra_run_ad_requested() -> void:
 
 func _on_station_blackout_requested() -> void:
 	trigger_blackout()
+
+
+func _on_station_perk_selected_requested(perk_id: String) -> void:
+	select_perk(perk_id)
 
 
 func _on_station_strike_fire_requested() -> void:

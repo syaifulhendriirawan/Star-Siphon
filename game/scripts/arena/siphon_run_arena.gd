@@ -50,6 +50,13 @@ var _respawn_timer: float = 0.0
 var _pulsar_spawn_timer: float = 6.5
 var _auto_pulsar_enabled: bool = true
 var _nebula_depletion: float = 0.0
+var crystal_forest_stacks: int = 0
+var ion_aurora_stacks: int = 0
+var overcharge_chain_stacks: int = 0
+var magnetic_surge_stacks: int = 0
+var _combo_count: int = 0
+var _combo_timer: float = 0.0
+var _chain_depth: int = 0
 
 
 func _ready() -> void:
@@ -76,6 +83,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_update_parallax()
+	_step_combo_timer(delta)
 	_step_auto_fire_laser(delta)
 	_step_star_shards(delta)
 	_step_crystal_respawn(delta)
@@ -94,6 +102,9 @@ func start_run(duration_override: float = -1.0) -> void:
 	_time_remaining = _active_duration
 	_star_shards = 0
 	_crystals_shattered = 0
+	_combo_count = 0
+	_combo_timer = 0.0
+	_chain_depth = 0
 	_respawn_timer = 0.0
 	_pulsar_spawn_timer = pulsar_first_delay
 	_is_running = true
@@ -135,10 +146,7 @@ func set_paused(paused: bool) -> void:
 		for child: Node in _hazards_layer.get_children():
 			if child is PulsarWave:
 				(child as PulsarWave).set_paused(paused or not _is_running)
-	if _effects_layer != null:
-		for child: Node in _effects_layer.get_children():
-			if child is HeatVentRing:
-				(child as HeatVentRing).set_paused(paused)
+	_set_effects_paused(paused)
 	if _camera != null:
 		_camera.set_paused(paused)
 
@@ -247,14 +255,38 @@ func get_camera_rotation() -> float:
 	return _camera.rotation if _camera != null else 0.0
 
 
-func get_active_vent_effect_count() -> int:
+func _count_active_effects(effect_type: Variant) -> int:
 	var count: int = 0
 	if _effects_layer == null:
 		return count
 	for child: Node in _effects_layer.get_children():
-		if child is HeatVentRing and not child.is_queued_for_deletion():
+		if is_instance_of(child, effect_type) and not child.is_queued_for_deletion():
 			count += 1
 	return count
+
+
+func _set_effects_paused(paused: bool) -> void:
+	if _effects_layer == null:
+		return
+	for child: Node in _effects_layer.get_children():
+		if child is TimedArenaEffect:
+			(child as TimedArenaEffect).set_paused(paused)
+
+
+func get_active_vent_effect_count() -> int:
+	return _count_active_effects(HeatVentRing)
+
+
+func get_combo_count() -> int:
+	return _combo_count
+
+
+func get_active_combo_effect_count() -> int:
+	return _count_active_effects(ComboPopEffect)
+
+
+func get_active_chain_effect_count() -> int:
+	return _count_active_effects(OverchargeChainEffect)
 
 
 func get_live_crystals() -> Array[StarCrystal]:
@@ -276,13 +308,19 @@ func clear_harvestables() -> void:
 			child.queue_free()
 
 
-func spawn_crystal_at(world_pos: Vector2, hp: float = 42.0, reward: int = 3) -> StarCrystal:
+func spawn_crystal_at(
+	world_pos: Vector2,
+	hp: float = 42.0,
+	reward: int = 3,
+	is_large: bool = false
+) -> StarCrystal:
 	var crystal := STAR_CRYSTAL_SCENE.instantiate() as StarCrystal
 	crystal.max_hp = hp
 	crystal.shard_reward = reward
+	crystal.is_large = is_large
 	crystal.position = _crystals_layer.to_local(world_pos)
 	crystal.set_paused(_is_paused)
-	crystal.shattered.connect(_on_crystal_shattered)
+	crystal.shattered.connect(_on_crystal_shattered.bind(crystal))
 	_crystals_layer.add_child(crystal)
 	return crystal
 
@@ -325,6 +363,7 @@ func _finish_run(reason: SiphonRunResult.EndReason) -> void:
 		for child: Node in _hazards_layer.get_children():
 			if child is PulsarWave:
 				(child as PulsarWave).set_paused(true)
+	_set_effects_paused(true)
 	var elapsed: float = maxf(0.0, _active_duration - _time_remaining)
 	var result := SiphonRunResult.new(
 		_star_shards,
@@ -391,10 +430,10 @@ func _spawn_random_crystal(avoid_pos: Vector2, min_avoid_dist: float) -> void:
 		chosen_pos = candidate
 		break
 
-	var is_rich: bool = _rng.randf() < 0.25
-	var hp: float = 64.0 if is_rich else 38.0
-	var reward: int = 5 if is_rich else 3
-	spawn_crystal_at(chosen_pos, hp, reward)
+	var is_large: bool = _rng.randf() < 0.25
+	var hp: float = 64.0 if is_large else 38.0
+	var reward: int = 5 if is_large else 3
+	spawn_crystal_at(chosen_pos, hp, reward, is_large)
 
 
 func _is_too_close_to_existing_crystal(world_pos: Vector2, min_spacing: float) -> bool:
@@ -424,10 +463,53 @@ func _step_auto_fire_laser(delta: float) -> void:
 				nearest = crystal
 
 	if nearest != null:
+		var base_dps: float = _mining_rig.get_effective_laser_dps()
 		_mining_rig.update_laser_beam(true, nearest.global_position)
-		nearest.apply_damage(_mining_rig.get_effective_laser_dps() * delta)
+		nearest.apply_damage(base_dps * delta)
+		_step_crystal_forest_ricochet(nearest, base_dps * delta)
 	else:
 		_mining_rig.update_laser_beam(false)
+
+
+func _step_crystal_forest_ricochet(primary: StarCrystal, primary_damage: float) -> void:
+	if _mining_rig == null:
+		return
+	var max_bounces: int = PerkCatalog.get_crystal_forest_bounces(crystal_forest_stacks)
+	var segments: Array[PackedVector2Array] = []
+	if max_bounces <= 0:
+		_mining_rig.update_ricochet_beams(segments)
+		return
+	var visited: Array[StarCrystal] = [primary]
+	var prev_pos: Vector2 = primary.global_position
+	var bounce_damage: float = primary_damage * PerkCatalog.CRYSTAL_FOREST_DPS_RATIO
+	for _hop: int in range(max_bounces):
+		var best: StarCrystal = null
+		var best_dist: float = PerkCatalog.CRYSTAL_FOREST_RANGE
+		for child: Node in _crystals_layer.get_children():
+			if not (child is StarCrystal):
+				continue
+			var cand := child as StarCrystal
+			if not cand.is_alive() or visited.has(cand):
+				continue
+			var dist: float = prev_pos.distance_to(cand.global_position)
+			if dist <= best_dist:
+				best_dist = dist
+				best = cand
+		if best == null:
+			break
+		segments.append(PackedVector2Array([prev_pos, best.global_position]))
+		prev_pos = best.global_position
+		visited.append(best)
+		best.apply_damage(bounce_damage)
+	_mining_rig.update_ricochet_beams(segments)
+
+
+func _step_combo_timer(delta: float) -> void:
+	if _combo_timer <= 0.0:
+		return
+	_combo_timer = maxf(0.0, _combo_timer - delta)
+	if _combo_timer <= 0.0:
+		_combo_count = 0
 
 
 func _step_star_shards(delta: float) -> void:
@@ -435,15 +517,42 @@ func _step_star_shards(delta: float) -> void:
 		return
 	var rig_pos: Vector2 = _mining_rig.global_position
 	var magnet_radius: float = _mining_rig.get_effective_magnet_radius()
+	var accel_mult: float = 1.0
+	var speed_mult: float = 1.0
+	if magnetic_surge_stacks > 0 and _mining_rig.is_boosting():
+		magnet_radius = PerkCatalog.MAGNETIC_SURGE_RADIUS
+		accel_mult = PerkCatalog.get_magnetic_surge_accel_mult(magnetic_surge_stacks)
+		speed_mult = PerkCatalog.get_magnetic_surge_speed_mult(magnetic_surge_stacks)
 	var pickup_radius: float = _mining_rig.pickup_radius
 	for child: Node in _shards_layer.get_children():
 		if child is StarShardPickup:
-			(child as StarShardPickup).step_pickup(delta, rig_pos, magnet_radius, pickup_radius)
+			(child as StarShardPickup).step_pickup(
+				delta,
+				rig_pos,
+				magnet_radius,
+				pickup_radius,
+				accel_mult,
+				speed_mult
+			)
 
 
-func _on_crystal_shattered(world_pos: Vector2, shard_count: int) -> void:
+func _on_crystal_shattered(
+	world_pos: Vector2,
+	shard_count: int,
+	source_crystal: StarCrystal = null
+) -> void:
 	_crystals_shattered += 1
 	var count: int = maxi(1, shard_count)
+	if ion_aurora_stacks > 0:
+		_combo_count = mini(PerkCatalog.ION_AURORA_COMBO_CAP, _combo_count + 1)
+		_combo_timer = PerkCatalog.ION_AURORA_COMBO_WINDOW
+		count += PerkCatalog.get_ion_aurora_combo_bonus(count, _combo_count, ion_aurora_stacks)
+		if _combo_count >= 2 and _effects_layer != null:
+			var pop := ComboPopEffect.new()
+			pop.position = _effects_layer.to_local(world_pos)
+			pop.configure(_combo_count)
+			pop.set_paused(_is_paused)
+			_effects_layer.add_child(pop)
 	for i: int in range(count):
 		var shard := STAR_SHARD_PICKUP_SCENE.instantiate() as StarShardPickup
 		shard.position = _shards_layer.to_local(world_pos)
@@ -453,6 +562,40 @@ func _on_crystal_shattered(world_pos: Vector2, shard_count: int) -> void:
 		shard.launch(Vector2.RIGHT.rotated(scatter_angle) * scatter_speed)
 		shard.collected.connect(_on_shard_collected)
 		_shards_layer.add_child(shard)
+	if (
+		overcharge_chain_stacks > 0
+		and source_crystal != null
+		and source_crystal.is_large
+		and _chain_depth < PerkCatalog.OVERCHARGE_CHAIN_MAX_DEPTH
+	):
+		_trigger_overcharge_chain(world_pos)
+
+
+func _trigger_overcharge_chain(origin_world_pos: Vector2) -> void:
+	var radius: float = PerkCatalog.get_overcharge_chain_radius(overcharge_chain_stacks)
+	var damage: float = PerkCatalog.get_overcharge_chain_damage(overcharge_chain_stacks)
+	if radius <= 0.0 or damage <= 0.0:
+		return
+	var targets: Array[StarCrystal] = []
+	var arc_locals: Array[Vector2] = []
+	for child: Node in _crystals_layer.get_children():
+		if not (child is StarCrystal):
+			continue
+		var crystal := child as StarCrystal
+		if crystal.is_alive() and crystal.global_position.distance_to(origin_world_pos) <= radius:
+			targets.append(crystal)
+			arc_locals.append(crystal.global_position - origin_world_pos)
+	if _effects_layer != null:
+		var fx := OverchargeChainEffect.new()
+		fx.position = _effects_layer.to_local(origin_world_pos)
+		fx.configure(radius, arc_locals)
+		fx.set_paused(_is_paused)
+		_effects_layer.add_child(fx)
+	_chain_depth += 1
+	for crystal: StarCrystal in targets:
+		if crystal.is_alive():
+			crystal.apply_damage(damage)
+	_chain_depth -= 1
 
 
 func _on_shard_collected(amount: int) -> void:

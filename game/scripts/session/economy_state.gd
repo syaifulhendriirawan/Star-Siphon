@@ -5,6 +5,7 @@ extends RefCounted
 ## Ready for save/load persistence without Node or SceneTree dependencies.
 
 const SAVE_SCHEMA_VERSION: int = 1
+const MAX_PENDING_PERK_DRAFTS: int = 10
 
 # --- Cycle State (reset on Blackout) ---
 var quota_index: int = 1
@@ -15,6 +16,8 @@ var extra_run_ad_used: bool = false
 var aether_energy: int = 0
 var base_upgrade_levels: Dictionary[String, int] = {}
 var active_perks: Array[String] = []
+var pending_perk_drafts: int = 0
+var current_draft_options: Array[String] = []
 var strikes_fired_count: int = 0
 var turbo_strike_unlocked: bool = false
 var turbo_strike_enabled: bool = false
@@ -30,8 +33,11 @@ var best_restoration_pct: float = 0.0
 var act1_completed: bool = false
 var seen_narrative_beats: Array[String] = []
 
+var _perk_rng := RandomNumberGenerator.new()
+
 
 func _init() -> void:
+	_perk_rng.seed = PerkCatalog.DEFAULT_PERK_RNG_SEED
 	_init_upgrade_maps()
 	quota_target = UpgradeCatalog.get_quota_target(quota_index)
 
@@ -103,7 +109,77 @@ func get_effective_max_heat() -> float:
 
 func get_effective_heat_cool_rate() -> float:
 	var lvl: int = get_upgrade_level(UpgradeCatalog.ID_RIG_HEAT_CONTROL)
-	return 24.0 + float(lvl) * 5.0
+	var base_rate: float = 24.0 + float(lvl) * 5.0
+	var aurora_stacks: int = get_perk_stacks(PerkCatalog.ID_ION_AURORA)
+	return base_rate * PerkCatalog.get_ion_aurora_cool_mult(aurora_stacks)
+
+
+func get_perk_stacks(perk_id: String) -> int:
+	if perk_id.is_empty():
+		return 0
+	return active_perks.count(perk_id)
+
+
+func has_biome_active(biome_id: String) -> bool:
+	if biome_id.is_empty():
+		return false
+	for perk_id: String in active_perks:
+		var def: PerkCatalog.PerkDef = PerkCatalog.get_perk_def(perk_id)
+		if def != null and def.biome_id == biome_id:
+			return true
+	return false
+
+
+func set_perk_draft_seed(seed_value: int) -> void:
+	_perk_rng.seed = seed_value
+
+
+func prepare_perk_draft() -> Array[String]:
+	if pending_perk_drafts <= 0:
+		current_draft_options.clear()
+		return []
+	if _has_valid_draft_options():
+		return current_draft_options.duplicate()
+	current_draft_options = PerkCatalog.generate_draft_options(
+		active_perks,
+		_perk_rng,
+		PerkCatalog.DEFAULT_DRAFT_COUNT
+	)
+	return current_draft_options.duplicate()
+
+
+func apply_perk_choice(perk_id: String) -> Dictionary:
+	var def: PerkCatalog.PerkDef = PerkCatalog.get_perk_def(perk_id)
+	if def == null or pending_perk_drafts <= 0 or not current_draft_options.has(perk_id):
+		return {
+			"accepted": false,
+			"perk_id": perk_id,
+			"stacks": get_perk_stacks(perk_id),
+			"biome_id": "",
+			"newly_discovered": false,
+		}
+	active_perks.append(perk_id)
+	var stacks: int = get_perk_stacks(perk_id)
+	var newly_discovered: bool = false
+	if not def.biome_id.is_empty() and not discovered_biomes.has(def.biome_id):
+		discovered_biomes.append(def.biome_id)
+		newly_discovered = true
+	pending_perk_drafts = maxi(0, pending_perk_drafts - 1)
+	current_draft_options.clear()
+	return {
+		"accepted": true,
+		"perk_id": perk_id,
+		"stacks": stacks,
+		"biome_id": def.biome_id,
+		"newly_discovered": newly_discovered,
+	}
+
+
+func get_emergency_warp_bonus(base_aether: int) -> int:
+	return PerkCatalog.get_emergency_warp_bonus(
+		base_aether,
+		get_perk_stacks(PerkCatalog.ID_EMERGENCY_WARP_BOOST)
+	)
 
 
 func get_effective_max_shield() -> float:
@@ -234,6 +310,8 @@ func reset_cycle_for_blackout() -> void:
 	for id: String in UpgradeCatalog.BASE_AETHER_IDS:
 		base_upgrade_levels[id] = 0
 	active_perks.clear()
+	pending_perk_drafts = 0
+	current_draft_options.clear()
 	strikes_fired_count = 0
 	turbo_strike_unlocked = false
 	turbo_strike_enabled = false
@@ -260,6 +338,9 @@ func to_save_dict() -> Dictionary:
 			"aether_energy": aether_energy,
 			"base_upgrade_levels": base_copy,
 			"active_perks": active_perks.duplicate(),
+			"pending_perk_drafts": pending_perk_drafts,
+			"current_draft_options": current_draft_options.duplicate(),
+			"perk_rng_state": str(_perk_rng.state),
 			"strikes_fired_count": strikes_fired_count,
 			"turbo_strike_unlocked": turbo_strike_unlocked,
 			"turbo_strike_enabled": turbo_strike_enabled,
@@ -303,6 +384,11 @@ func from_save_dict(data: Dictionary) -> bool:
 	_load_clamped_levels(cycle.get("base_upgrade_levels", {}), UpgradeCatalog.BASE_AETHER_IDS, base_upgrade_levels)
 
 	active_perks = _read_string_array(cycle.get("active_perks", []))
+	pending_perk_drafts = clampi(_read_int(cycle, "pending_perk_drafts", 0), 0, MAX_PENDING_PERK_DRAFTS)
+	current_draft_options = _read_string_array(cycle.get("current_draft_options", []))
+	if pending_perk_drafts == 0 or not _has_valid_draft_options():
+		current_draft_options.clear()
+	_read_perk_rng_state(cycle)
 	strikes_fired_count = maxi(0, _read_int(cycle, "strikes_fired_count", 0))
 	turbo_strike_unlocked = _read_bool(cycle, "turbo_strike_unlocked", strikes_fired_count >= UpgradeCatalog.TURBO_UNLOCK_STRIKE_COUNT)
 	turbo_strike_enabled = turbo_strike_unlocked and _read_bool(cycle, "turbo_strike_enabled", false)
@@ -404,9 +490,37 @@ func _init_upgrade_maps() -> void:
 		legacy_upgrade_levels[id] = 0
 
 
+func _has_valid_draft_options() -> bool:
+	if current_draft_options.size() != PerkCatalog.DEFAULT_DRAFT_COUNT:
+		return false
+	var seen: Dictionary[String, bool] = {}
+	for perk_id: String in current_draft_options:
+		if PerkCatalog.get_perk_def(perk_id) == null or seen.has(perk_id):
+			return false
+		seen[perk_id] = true
+	return true
+
+
+func _read_perk_rng_state(cycle: Dictionary) -> void:
+	if not cycle.has("perk_rng_state"):
+		_perk_rng.seed = PerkCatalog.DEFAULT_PERK_RNG_SEED
+		return
+	var raw_state: Variant = cycle.get("perk_rng_state", null)
+	if typeof(raw_state) == TYPE_STRING:
+		var text: String = raw_state as String
+		if text.is_valid_int():
+			_perk_rng.state = text.to_int()
+			return
+	elif typeof(raw_state) == TYPE_INT:
+		_perk_rng.state = int(raw_state)
+		return
+	_perk_rng.seed = PerkCatalog.DEFAULT_PERK_RNG_SEED
+
+
 func _read_string_array(raw: Variant) -> Array[String]:
 	var result: Array[String] = []
 	if raw is Array:
 		for item: Variant in raw as Array:
-			result.append(str(item))
+			if typeof(item) == TYPE_STRING:
+				result.append(item as String)
 	return result
