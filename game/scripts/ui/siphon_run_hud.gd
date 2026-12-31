@@ -4,6 +4,12 @@ extends CanvasLayer
 ## mobile touch controls, zero Esc dependency, zero emoji icons, and
 ## MOUSE_FILTER_IGNORE on non-interactive root containers).
 
+enum HeatVisualState {
+	IDLE,
+	VENT_READY,
+	OVERHEAT,
+}
+
 signal warp_requested()
 signal restart_requested()
 signal boost_held_changed(held: bool)
@@ -11,12 +17,12 @@ signal heat_vent_requested()
 
 const TIMER_WARNING_THRESHOLD: float = 8.0
 const SHIELD_WARNING_RATIO: float = 0.35
-const HEAT_VENT_READY_RATIO: float = 0.25
 
 const TIMER_WARNING_COLOR: Color = Color(1.0, 0.68, 0.34, 1.0)
 const SHIELD_WARNING_COLOR: Color = Color(1.0, 0.44, 0.34, 1.0)
 const HEAT_READY_COLOR: Color = Color(1.0, 0.78, 0.32, 1.0)
 const HEAT_OVERHEAT_COLOR: Color = Color(1.0, 0.40, 0.28, 1.0)
+const VENT_BUTTON_IDLE_MODULATE: Color = Color(0.72, 0.78, 0.86, 0.80)
 
 @onready var _hud_root: Control = $HudRoot
 @onready var _shards_label: Label = %ShardsLabel
@@ -45,7 +51,7 @@ var _last_shards_displayed: int = -1
 var _last_timer_text: String = ""
 var _timer_warning_active: bool = false
 var _shield_warning_active: bool = false
-var _heat_visual_state: int = 0  # 0=idle, 1=vent_ready, 2=overheat
+var _heat_visual_state: HeatVisualState = HeatVisualState.IDLE
 var _consumed_touch_indices: Dictionary[int, bool] = {}
 var _boost_touch_indices: Dictionary[int, bool] = {}
 var _vent_touch_indices: Dictionary[int, bool] = {}
@@ -71,9 +77,11 @@ func _ready() -> void:
 	_connect_pointer_blocking(_restart_button)
 	_connect_pointer_blocking(_summary_overlay)
 	_connect_pointer_blocking(_pause_overlay)
+	if _vent_button != null:
+		_vent_button.modulate = VENT_BUTTON_IDLE_MODULATE
 	set_device_type(_device_type)
 	set_shield(100.0, 100.0)
-	set_siphon_heat(0.0, 100.0, false, 0.0)
+	set_siphon_heat(0.0, 100.0, false, 0.0, false)
 	show_active_run()
 	set_paused_visible(false)
 
@@ -119,6 +127,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func set_device_type(device_type: String) -> void:
 	_device_type = "mobile" if device_type == "mobile" else "desktop"
+	_consumed_touch_indices.clear()
 	var is_mobile: bool = _device_type == "mobile"
 	if _desktop_hint_panel != null:
 		_desktop_hint_panel.visible = not is_mobile
@@ -126,10 +135,6 @@ func set_device_type(device_type: String) -> void:
 		_mobile_controls_box.visible = is_mobile
 	if not is_mobile:
 		_clear_mobile_touch_states()
-
-
-func get_device_type() -> String:
-	return _device_type
 
 
 func set_star_shards(total: int) -> void:
@@ -160,7 +165,7 @@ func set_shield(current: float, max_shield: float = 100.0) -> void:
 	var safe_max: float = maxf(1.0, max_shield)
 	var clamped: float = clampf(current, 0.0, safe_max)
 	var ratio: float = clamped / safe_max
-	var pct: int = int(round(ratio * 100.0))
+	var pct: int = roundi(ratio * 100.0)
 	if _shield_label != null:
 		_shield_label.text = "SHIELD %d%%" % pct
 	if _shield_bar != null:
@@ -185,27 +190,28 @@ func set_siphon_heat(
 	current: float,
 	max_heat: float = 100.0,
 	is_overheated: bool = false,
-	overheat_remaining: float = 0.0
+	overheat_remaining: float = 0.0,
+	can_vent: bool = false
 ) -> void:
 	var safe_max: float = maxf(1.0, max_heat)
 	var clamped: float = clampf(current, 0.0, safe_max)
 	var ratio: float = clamped / safe_max
-	var pct: int = int(round(ratio * 100.0))
+	var pct: int = roundi(ratio * 100.0)
 	if _heat_bar != null:
 		_heat_bar.max_value = safe_max
 		_heat_bar.value = clamped
 
-	var next_state: int = 0
+	var next_state: HeatVisualState = HeatVisualState.IDLE
 	if is_overheated:
-		next_state = 2
+		next_state = HeatVisualState.OVERHEAT
 		if _heat_label != null:
 			_heat_label.text = "OVERHEAT %.1fs" % maxf(0.0, overheat_remaining)
-	elif ratio >= HEAT_VENT_READY_RATIO:
-		next_state = 1
+	elif can_vent:
+		next_state = HeatVisualState.VENT_READY
 		if _heat_label != null:
-			_heat_label.text = "VENT READY"
+			_heat_label.text = "VENT %d%%" % pct
 	else:
-		next_state = 0
+		next_state = HeatVisualState.IDLE
 		if _heat_label != null:
 			_heat_label.text = "HEAT %d%%" % pct
 
@@ -213,25 +219,28 @@ func set_siphon_heat(
 		_heat_visual_state = next_state
 		if _heat_label != null:
 			match next_state:
-				2:
+				HeatVisualState.OVERHEAT:
 					_heat_label.add_theme_color_override("font_color", HEAT_OVERHEAT_COLOR)
-				1:
+				HeatVisualState.VENT_READY:
 					_heat_label.add_theme_color_override("font_color", HEAT_READY_COLOR)
 				_:
 					_heat_label.remove_theme_color_override("font_color")
 		if _heat_bar != null:
 			match next_state:
-				2:
+				HeatVisualState.OVERHEAT:
 					if _heat_overheat_fill != null:
 						_heat_bar.add_theme_stylebox_override("fill", _heat_overheat_fill)
-				1:
+				HeatVisualState.VENT_READY:
 					if _heat_ready_fill != null:
 						_heat_bar.add_theme_stylebox_override("fill", _heat_ready_fill)
 				_:
 					_heat_bar.remove_theme_stylebox_override("fill")
-
-	if _vent_button != null:
-		_vent_button.modulate = Color.WHITE if next_state == 1 else Color(0.72, 0.78, 0.86, 0.80)
+		if _vent_button != null:
+			_vent_button.modulate = (
+				Color.WHITE
+				if next_state == HeatVisualState.VENT_READY
+				else VENT_BUTTON_IDLE_MODULATE
+			)
 
 
 func show_active_run() -> void:
@@ -239,38 +248,19 @@ func show_active_run() -> void:
 	_clear_mobile_touch_states()
 	if _summary_overlay != null:
 		_summary_overlay.visible = false
-	if _restart_button != null:
-		_restart_button.disabled = true
-		_restart_button.release_focus()
-	if _warp_button != null:
-		_warp_button.disabled = _is_paused
-	if _boost_button != null:
-		_boost_button.disabled = _is_paused
-	if _vent_button != null:
-		_vent_button.disabled = _is_paused
-	_release_hud_focus()
+	_sync_button_states()
 
 
 func show_run_summary(result: SiphonRunResult) -> void:
 	_in_summary = true
 	_clear_mobile_touch_states()
-	if _warp_button != null:
-		_warp_button.disabled = true
-		_warp_button.release_focus()
-	if _boost_button != null:
-		_boost_button.disabled = true
-	if _vent_button != null:
-		_vent_button.disabled = true
 	if _summary_reason_label != null:
 		_summary_reason_label.text = _format_end_reason(result.end_reason)
 	if _summary_shards_label != null:
 		_summary_shards_label.text = "Star Shards Harvested: %d" % result.star_shards_collected
 	if _summary_overlay != null:
 		_summary_overlay.visible = true
-	if _restart_button != null:
-		_restart_button.disabled = _is_paused
-		if not _is_paused:
-			_restart_button.grab_focus()
+	_sync_button_states()
 
 
 func set_paused_visible(paused: bool) -> void:
@@ -278,39 +268,8 @@ func set_paused_visible(paused: bool) -> void:
 	if _pause_overlay != null:
 		_pause_overlay.visible = paused
 	if paused:
-		_consumed_touch_indices.clear()
 		_clear_mobile_touch_states()
-		if _warp_button != null:
-			_warp_button.disabled = true
-			_warp_button.release_focus()
-		if _boost_button != null:
-			_boost_button.disabled = true
-		if _vent_button != null:
-			_vent_button.disabled = true
-		if _restart_button != null:
-			_restart_button.disabled = true
-			_restart_button.release_focus()
-		_release_hud_focus()
-	else:
-		if _in_summary:
-			if _warp_button != null:
-				_warp_button.disabled = true
-			if _boost_button != null:
-				_boost_button.disabled = true
-			if _vent_button != null:
-				_vent_button.disabled = true
-			if _restart_button != null:
-				_restart_button.disabled = false
-				_restart_button.grab_focus()
-		else:
-			if _warp_button != null:
-				_warp_button.disabled = false
-			if _boost_button != null:
-				_boost_button.disabled = false
-			if _vent_button != null:
-				_vent_button.disabled = false
-			if _restart_button != null:
-				_restart_button.disabled = true
+	_sync_button_states()
 
 
 func get_hud_root() -> Control:
@@ -337,32 +296,8 @@ func get_status_panel() -> Control:
 	return _status_panel
 
 
-func get_shield_label() -> Label:
-	return _shield_label
-
-
-func get_shield_bar() -> ProgressBar:
-	return _shield_bar
-
-
-func get_heat_label() -> Label:
-	return _heat_label
-
-
-func get_heat_bar() -> ProgressBar:
-	return _heat_bar
-
-
 func get_desktop_hint_panel() -> Control:
 	return _desktop_hint_panel
-
-
-func get_desktop_hint_label() -> Label:
-	return _desktop_hint_label
-
-
-func get_mobile_controls_box() -> Control:
-	return _mobile_controls_box
 
 
 func get_boost_button() -> Button:
@@ -373,8 +308,93 @@ func get_vent_button() -> Button:
 	return _vent_button
 
 
-func get_summary_overlay() -> Control:
-	return _summary_overlay
+func is_summary_visible() -> bool:
+	return _summary_overlay != null and _summary_overlay.visible
+
+
+func get_summary_reason_text() -> String:
+	return _summary_reason_label.text if _summary_reason_label != null else ""
+
+
+func is_desktop_hint_visible() -> bool:
+	return _desktop_hint_panel != null and _desktop_hint_panel.is_visible_in_tree()
+
+
+func get_desktop_hint_text() -> String:
+	return _desktop_hint_label.text if _desktop_hint_label != null else ""
+
+
+func is_mobile_controls_visible() -> bool:
+	return _mobile_controls_box != null and _mobile_controls_box.is_visible_in_tree()
+
+
+func get_shield_text() -> String:
+	return _shield_label.text if _shield_label != null else ""
+
+
+func get_shield_bar_value() -> float:
+	return _shield_bar.value if _shield_bar != null else 0.0
+
+
+func is_shield_warning_styled() -> bool:
+	return (
+		_shield_label != null
+		and _shield_bar != null
+		and _shield_label.has_theme_color_override("font_color")
+		and _shield_bar.has_theme_stylebox_override("fill")
+	)
+
+
+func has_any_shield_override() -> bool:
+	return (
+		(_shield_label != null and _shield_label.has_theme_color_override("font_color"))
+		or (_shield_bar != null and _shield_bar.has_theme_stylebox_override("fill"))
+	)
+
+
+func get_heat_text() -> String:
+	return _heat_label.text if _heat_label != null else ""
+
+
+func get_heat_bar_value() -> float:
+	return _heat_bar.value if _heat_bar != null else 0.0
+
+
+func is_heat_alert_styled() -> bool:
+	return (
+		_heat_label != null
+		and _heat_bar != null
+		and _heat_label.has_theme_color_override("font_color")
+		and _heat_bar.has_theme_stylebox_override("fill")
+	)
+
+
+func has_any_heat_override() -> bool:
+	return (
+		(_heat_label != null and _heat_label.has_theme_color_override("font_color"))
+		or (_heat_bar != null and _heat_bar.has_theme_stylebox_override("fill"))
+	)
+
+
+func _sync_button_states() -> void:
+	var run_buttons_disabled: bool = _is_paused or _in_summary
+	var restart_disabled: bool = _is_paused or not _in_summary
+	if _warp_button != null:
+		_warp_button.disabled = run_buttons_disabled
+		if run_buttons_disabled:
+			_warp_button.release_focus()
+	if _boost_button != null:
+		_boost_button.disabled = run_buttons_disabled
+	if _vent_button != null:
+		_vent_button.disabled = run_buttons_disabled
+	if _restart_button != null:
+		_restart_button.disabled = restart_disabled
+		if restart_disabled:
+			_restart_button.release_focus()
+		else:
+			_restart_button.grab_focus()
+	if restart_disabled:
+		_release_hud_focus()
 
 
 func _on_warp_pressed() -> void:
@@ -406,14 +426,14 @@ func _on_vent_button_pressed() -> void:
 func _handle_mobile_button_touch_down(touch: InputEventScreenTouch) -> bool:
 	if _device_type != "mobile" or _is_paused or _in_summary:
 		return false
-	if _boost_button != null and _boost_button.is_visible_in_tree():
+	if _boost_button != null and _boost_button.is_visible_in_tree() and not _boost_button.disabled:
 		if _boost_button.get_global_rect().has_point(touch.position):
 			_consumed_touch_indices[touch.index] = true
 			_boost_touch_indices[touch.index] = true
 			_mark_input_handled()
 			_sync_mobile_boost()
 			return true
-	if _vent_button != null and _vent_button.is_visible_in_tree():
+	if _vent_button != null and _vent_button.is_visible_in_tree() and not _vent_button.disabled:
 		if _vent_button.get_global_rect().has_point(touch.position):
 			_consumed_touch_indices[touch.index] = true
 			_vent_touch_indices[touch.index] = true
@@ -436,7 +456,7 @@ func _handle_mobile_button_touch_up(touch: InputEventScreenTouch) -> bool:
 		_consumed_touch_indices.erase(touch.index)
 		_mark_input_handled()
 		if _device_type == "mobile" and not _is_paused and not _in_summary:
-			if _vent_button != null and _vent_button.is_visible_in_tree():
+			if _vent_button != null and _vent_button.is_visible_in_tree() and not _vent_button.disabled:
 				if _vent_button.get_global_rect().has_point(touch.position):
 					_emit_heat_vent_once()
 		return true
@@ -444,6 +464,7 @@ func _handle_mobile_button_touch_up(touch: InputEventScreenTouch) -> bool:
 
 
 func _clear_mobile_touch_states() -> void:
+	_consumed_touch_indices.clear()
 	_boost_touch_indices.clear()
 	_vent_touch_indices.clear()
 	_boost_button_down = false
@@ -492,10 +513,10 @@ func _is_point_on_blocking_hud(pos: Vector2) -> bool:
 	if _warp_button != null and _warp_button.is_visible_in_tree() and not _warp_button.disabled:
 		if _warp_button.get_global_rect().has_point(pos):
 			return true
-	if _boost_button != null and _boost_button.is_visible_in_tree():
+	if _boost_button != null and _boost_button.is_visible_in_tree() and not _boost_button.disabled:
 		if _boost_button.get_global_rect().has_point(pos):
 			return true
-	if _vent_button != null and _vent_button.is_visible_in_tree():
+	if _vent_button != null and _vent_button.is_visible_in_tree() and not _vent_button.disabled:
 		if _vent_button.get_global_rect().has_point(pos):
 			return true
 	if _restart_button != null and _restart_button.is_visible_in_tree() and not _restart_button.disabled:
@@ -534,6 +555,8 @@ func _format_end_reason(reason: SiphonRunResult.EndReason) -> String:
 func _apply_scifi_theme() -> void:
 	var hud_theme := Theme.new()
 	hud_theme.default_font_size = 24
+	hud_theme.set_type_variation(&"HudCompactLabel", &"Label")
+	hud_theme.set_font_size("font_size", "HudCompactLabel", 20)
 
 	var panel_box := StyleBoxFlat.new()
 	panel_box.bg_color = Color(0.06, 0.09, 0.16, 0.86)

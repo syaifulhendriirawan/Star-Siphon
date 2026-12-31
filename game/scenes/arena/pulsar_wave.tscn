@@ -3,6 +3,7 @@
 [ext_resource type="Script" path="res://scripts/arena/pulsar_wave.gd" id="1_pulsar"]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_wave"]
+resource_local_to_scene = true
 size = Vector2(56, 210)
 
 [node name="PulsarWave" type="Area2D"]
@@ -37,3 +38,4 @@ color = Color(1, 0.92, 0.76, 0.96)
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="."]
 shape = SubResource("RectangleShape2D_wave")
+disabled = true

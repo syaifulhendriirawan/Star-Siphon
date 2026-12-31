@@ -162,9 +162,10 @@ func _on_arena_siphon_heat_changed(
 	current: float,
 	max_heat: float,
 	is_overheated: bool,
-	overheat_remaining: float
+	overheat_remaining: float,
+	can_vent: bool
 ) -> void:
-	_hud.set_siphon_heat(current, max_heat, is_overheated, overheat_remaining)
+	_hud.set_siphon_heat(current, max_heat, is_overheated, overheat_remaining, can_vent)
 
 
 func _on_arena_shield_changed(current: float, max_shield: float) -> void:

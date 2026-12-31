@@ -5,10 +5,22 @@ extends Node2D
 ## touch input, manages Boost/Overdrive and Siphon Heat, and banks visually
 ## without tilting collision nodes.
 
-signal heat_changed(current: float, max_heat: float, is_overheated: bool, overheat_remaining: float)
+signal heat_changed(
+	current: float,
+	max_heat: float,
+	is_overheated: bool,
+	overheat_remaining: float,
+	can_vent: bool
+)
 signal overheat_started(duration: float)
 signal overheat_ended()
-signal heat_vented(origin_world_pos: Vector2, vented_heat: float, radius: float, damage: float)
+signal heat_vented(
+	origin_world_pos: Vector2,
+	vented_heat: float,
+	heat_ratio: float,
+	radius: float,
+	damage: float
+)
 signal shield_changed(current: float, max_shield: float)
 signal shield_damaged(amount: float, remaining: float)
 signal shield_depleted()
@@ -87,9 +99,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("boost_overdrive"):
 			_desktop_boost_held = true
 			return
-		if event.is_action_released("boost_overdrive"):
-			_desktop_boost_held = false
-			return
 		if event.is_action_pressed("heat_vent") and not event.is_echo():
 			try_heat_vent()
 			return
@@ -112,9 +121,23 @@ func _unhandled_input(event: InputEvent) -> void:
 			set_pointer_target(_screen_to_world(drag.position))
 		return
 
-	if event is InputEventMouseMotion and _active_touch_index == -1:
+	if (
+		event is InputEventMouseMotion
+		and _active_touch_index == -1
+		and event.device != InputEvent.DEVICE_ID_EMULATION
+	):
 		var motion := event as InputEventMouseMotion
 		set_pointer_target(_screen_to_world(motion.position))
+
+
+func _process(_delta: float) -> void:
+	if _paused or _rig_visual == null:
+		return
+	if _invuln_timer > 0.0:
+		var pulse: float = 0.5 + 0.5 * sin(_invuln_timer * TAU * 2.5)
+		_rig_visual.modulate = Color(1.0, 0.55, 0.45, 1.0).lerp(Color.WHITE, pulse)
+	elif _rig_visual.modulate != Color.WHITE:
+		_rig_visual.modulate = Color.WHITE
 
 
 func _physics_process(delta: float) -> void:
@@ -161,7 +184,7 @@ func reset_for_run(start_world_pos: Vector2) -> void:
 		_rig_visual.modulate = Color.WHITE
 	_clear_laser_visuals()
 	reset_physics_interpolation()
-	heat_changed.emit(_siphon_heat, max_siphon_heat, false, 0.0)
+	heat_changed.emit(_siphon_heat, max_siphon_heat, false, 0.0, false)
 	shield_changed.emit(_shield, max_shield)
 
 
@@ -202,6 +225,14 @@ func is_boosting() -> bool:
 	return _active and not _paused and not _is_overheated and (_desktop_boost_held or _mobile_boost_held)
 
 
+func is_laser_firing() -> bool:
+	return _laser_glow != null and _laser_glow.visible
+
+
+func get_laser_beam_width() -> float:
+	return _laser_glow.width if _laser_glow != null else 0.0
+
+
 func is_overheated() -> bool:
 	return _is_overheated
 
@@ -226,12 +257,17 @@ func try_heat_vent() -> bool:
 	if not can_heat_vent():
 		return false
 	var vented_heat: float = _siphon_heat
-	var heat_ratio: float = clampf(vented_heat / maxf(1.0, max_siphon_heat), 0.0, 1.0)
+	var heat_span: float = max_siphon_heat - heat_vent_min_heat
+	var heat_ratio: float = (
+		1.0
+		if heat_span <= 0.001
+		else clampf((vented_heat - heat_vent_min_heat) / heat_span, 0.0, 1.0)
+	)
 	var radius: float = lerpf(heat_vent_min_radius, heat_vent_max_radius, heat_ratio)
 	var damage: float = lerpf(heat_vent_min_damage, heat_vent_max_damage, heat_ratio)
 	_siphon_heat = 0.0
-	heat_changed.emit(_siphon_heat, max_siphon_heat, false, 0.0)
-	heat_vented.emit(global_position, vented_heat, radius, damage)
+	heat_changed.emit(_siphon_heat, max_siphon_heat, false, 0.0, false)
+	heat_vented.emit(global_position, vented_heat, heat_ratio, radius, damage)
 	return true
 
 
@@ -239,21 +275,11 @@ func get_shield() -> float:
 	return _shield
 
 
-func get_max_shield() -> float:
-	return max_shield
-
-
-func is_invulnerable() -> bool:
-	return _invuln_timer > 0.0
-
-
 func take_shield_damage(amount: float) -> bool:
 	if not _active or _paused or _invuln_timer > 0.0 or _shield <= 0.0 or amount <= 0.0:
 		return false
 	_shield = maxf(0.0, _shield - amount)
 	_invuln_timer = hit_invulnerability_duration
-	if _rig_visual != null:
-		_rig_visual.modulate = Color(1.0, 0.52, 0.42, 1.0)
 	shield_changed.emit(_shield, max_shield)
 	shield_damaged.emit(amount, _shield)
 	if _shield <= 0.0:
@@ -336,6 +362,7 @@ func _step_thermal(delta: float) -> void:
 	var prev_heat: float = _siphon_heat
 	var prev_overheated: bool = _is_overheated
 	var prev_remaining: float = _overheat_remaining
+	var prev_can_vent: bool = can_heat_vent()
 
 	if _is_overheated:
 		_overheat_remaining = maxf(0.0, _overheat_remaining - delta)
@@ -355,26 +382,26 @@ func _step_thermal(delta: float) -> void:
 	else:
 		_siphon_heat = maxf(0.0, _siphon_heat - heat_cool_rate * delta)
 
+	var current_can_vent: bool = can_heat_vent()
 	var changed: bool = (
 		not is_equal_approx(_siphon_heat, prev_heat)
 		or _is_overheated != prev_overheated
 		or not is_equal_approx(_overheat_remaining, prev_remaining)
+		or current_can_vent != prev_can_vent
 	)
 	if changed:
-		heat_changed.emit(_siphon_heat, max_siphon_heat, _is_overheated, _overheat_remaining)
+		heat_changed.emit(
+			_siphon_heat,
+			max_siphon_heat,
+			_is_overheated,
+			_overheat_remaining,
+			current_can_vent
+		)
 
 
 func _step_invulnerability(delta: float) -> void:
-	if _invuln_timer <= 0.0:
-		return
-	_invuln_timer = maxf(0.0, _invuln_timer - delta)
-	if _rig_visual == null:
-		return
-	if _invuln_timer <= 0.0:
-		_rig_visual.modulate = Color.WHITE
-	else:
-		var pulse: float = 0.5 + 0.5 * sin(_invuln_timer * TAU * 2.5)
-		_rig_visual.modulate = Color(1.0, 0.55, 0.45, 1.0).lerp(Color.WHITE, pulse)
+	if _invuln_timer > 0.0:
+		_invuln_timer = maxf(0.0, _invuln_timer - delta)
 
 
 func _clear_laser_visuals() -> void:
