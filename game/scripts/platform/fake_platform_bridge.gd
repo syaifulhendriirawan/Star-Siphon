@@ -9,6 +9,7 @@ var device_type: String = "desktop"
 var language: String = "en"
 var audio_enabled: bool = true
 var external_links_allowed: bool = true
+var open_url_result: bool = true
 var rewarded_supported: bool = false
 var interstitial_result: bool = false
 var rewarded_result: bool = false
@@ -22,6 +23,7 @@ var lifecycle_events: Array[String] = []
 var saved_payloads: Array[String] = []
 var interstitial_calls: int = 0
 var rewarded_calls: Array[String] = []
+var opened_urls: Array[String] = []
 
 
 func init() -> void:
@@ -91,6 +93,13 @@ func is_audio_enabled() -> bool:
 
 func is_external_links_allowed() -> bool:
 	return external_links_allowed
+
+
+func open_external_url(url: String) -> bool:
+	if not external_links_allowed:
+		return false
+	opened_urls.append(url)
+	return open_url_result
 
 
 func simulate_pause(paused: bool) -> void:

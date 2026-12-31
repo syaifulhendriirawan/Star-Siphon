@@ -1,4 +1,4 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://scripts/station/station_hub.gd" id="1_station"]
 [ext_resource type="Script" path="res://scripts/station/orbital_strike_presenter.gd" id="2_presenter"]
@@ -7,6 +7,7 @@
 [ext_resource type="PackedScene" path="res://scenes/station/upgrade_panel.tscn" id="5_upgrade_panel"]
 [ext_resource type="PackedScene" path="res://scenes/station/blackout_overlay.tscn" id="6_blackout_overlay"]
 [ext_resource type="PackedScene" path="res://scenes/station/perk_draft_overlay.tscn" id="7_perk_draft_overlay"]
+[ext_resource type="PackedScene" path="res://scenes/station/act1_complete_overlay.tscn" id="8_act1_overlay"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_nebula"]
 resource_local_to_scene = true
@@ -345,6 +346,14 @@ offset_right = 376.0
 offset_bottom = 330.0
 
 [node name="PerkDraftOverlay" parent="StationRoot" instance=ExtResource("7_perk_draft_overlay")]
+unique_name_in_owner = true
+layout_mode = 1
+offset_left = 10.0
+offset_top = 96.0
+offset_right = 1270.0
+offset_bottom = 640.0
+
+[node name="Act1CompleteOverlay" parent="StationRoot" instance=ExtResource("8_act1_overlay")]
 unique_name_in_owner = true
 layout_mode = 1
 offset_left = 10.0

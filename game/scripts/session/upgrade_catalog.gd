@@ -4,6 +4,7 @@ extends RefCounted
 ## and the 8 cycle + 3 permanent upgrades.
 
 const QUOTA_TARGETS: Array[int] = [45, 90, 150, 225, 320]
+const ACT1_QUOTA_COUNT: int = 5
 const LEGACY_BASE_REWARDS: Array[int] = [1, 2, 2, 3, 4]
 const RUNS_PER_QUOTA: int = 3
 const BASE_RUN_DURATION: float = 35.0

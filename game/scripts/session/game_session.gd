@@ -11,6 +11,7 @@ enum State {
 	ORBITAL_STRIKE,
 	PERK_DRAFT,
 	BLACKOUT,
+	ACT1_COMPLETE,
 }
 
 signal state_changed(new_state: State)
@@ -25,6 +26,9 @@ signal perk_selected(perk_id: String, stacks: int)
 signal biome_discovered(biome_id: String)
 signal upgrade_purchased(upgrade_id: String, new_level: int)
 signal blackout_triggered()
+signal act1_completed()
+signal new_cycle_started()
+signal narrative_beat_triggered(beat_id: String, line_text: String)
 signal orbital_strike_completed(
 	energy_spent: int,
 	restoration: float,
@@ -34,11 +38,14 @@ signal orbital_strike_completed(
 signal planet_progress_changed(restoration: float, depletion: float)
 
 const TURBO_UNLOCK_STRIKE_COUNT: int = UpgradeCatalog.TURBO_UNLOCK_STRIKE_COUNT
+# Working-title placeholder; replace with final Steam store URL after registration.
+const STEAM_PAGE_URL: String = "https://store.steampowered.com/"
 
 @export var orbital_strike_cost: int = UpgradeCatalog.DEFAULT_STRIKE_COST
 
 @onready var _arena: SiphonRunArena = $SiphonRunArena
 @onready var _station_hub: StationHub = $StationHub
+@onready var _narrative_toast: NarrativeToast = $NarrativeToast
 @onready var _hud: SiphonRunHud = $SiphonRunHud
 
 var _state: State = State.TITLE
@@ -47,6 +54,7 @@ var _last_run_result: SiphonRunResult = null
 var _last_aether_gained: int = 0
 var _last_emergency_warp_bonus: int = 0
 var _pending_strike: Dictionary = {}
+var _pending_act1_is_repeat: bool = false
 var _game_ready_notified: bool = false
 var _gameplay_session_notified: bool = false
 var _platform_paused: bool = false
@@ -76,7 +84,12 @@ func _exit_tree() -> void:
 
 
 func start_siphon_run(duration_override: float = -1.0) -> void:
-	if _state == State.ORBITAL_STRIKE or _state == State.PERK_DRAFT or _is_gameplay_suspended():
+	if (
+		_state == State.ORBITAL_STRIKE
+		or _state == State.PERK_DRAFT
+		or _state == State.ACT1_COMPLETE
+		or _is_gameplay_suspended()
+	):
 		return
 	if _economy.runs_remaining <= 0:
 		return
@@ -87,6 +100,8 @@ func start_siphon_run(duration_override: float = -1.0) -> void:
 	if _station_hub != null:
 		_station_hub.hide_station()
 	_hud.show_active_run()
+	if _narrative_toast != null:
+		_narrative_toast.set_layout_context(false)
 	_arena.visible = true
 	_arena.set_nebula_depletion(_economy.nebula_depletion)
 	_arena.start_run(duration_override)
@@ -94,6 +109,7 @@ func start_siphon_run(duration_override: float = -1.0) -> void:
 	_hud.set_paused_visible(_is_gameplay_suspended())
 	if not _is_gameplay_suspended():
 		_notify_gameplay_start_if_needed()
+	_trigger_narrative_beat(NarrativeCatalog.BEAT_RUN_START)
 	run_started.emit()
 
 
@@ -147,6 +163,7 @@ func select_perk(perk_id: String) -> bool:
 	perk_selected.emit(perk_id, int(res["stacks"]))
 	if bool(res["newly_discovered"]):
 		biome_discovered.emit(str(res["biome_id"]))
+		_trigger_narrative_beat(NarrativeCatalog.BEAT_FIRST_BIOME)
 	if _economy.pending_perk_drafts > 0:
 		_open_next_perk_draft(true)
 	else:
@@ -222,6 +239,61 @@ func export_save_snapshot() -> Dictionary:
 	return _economy.to_save_dict()
 
 
+func is_external_links_allowed() -> bool:
+	return _services != null and _services.is_external_links_allowed()
+
+
+func continue_endless() -> bool:
+	if _state != State.ACT1_COMPLETE or _is_gameplay_suspended():
+		return false
+	_economy.start_endless_mode()
+	if _station_hub != null:
+		_station_hub.close_act1_complete(false)
+	if _economy.pending_perk_drafts > 0:
+		_open_next_perk_draft(true)
+	else:
+		_set_state(State.STATION_HUB)
+		_sync_station_full_ui()
+		if _station_hub != null:
+			_station_hub.focus_current_primary()
+	return true
+
+
+func start_new_cycle() -> bool:
+	if _state != State.ACT1_COMPLETE or _is_gameplay_suspended():
+		return false
+	_economy.start_new_cycle()
+	_pending_act1_is_repeat = false
+	_last_run_result = null
+	_last_aether_gained = 0
+	_last_emergency_warp_bonus = 0
+	_apply_economy_modifiers()
+	if _arena != null:
+		_arena.set_nebula_depletion(0.0)
+	if _station_hub != null:
+		_station_hub.close_act1_complete(false)
+		_station_hub.set_last_run_receipt(null, 0)
+		_station_hub.close_upgrade_panel(false)
+	_sync_station_full_ui()
+	aether_energy_changed.emit(_economy.aether_energy)
+	legacy_points_changed.emit(_economy.legacy_points)
+	planet_progress_changed.emit(0.0, 0.0)
+	_emit_quota_changed()
+	new_cycle_started.emit()
+	_set_state(State.STATION_HUB)
+	if _station_hub != null:
+		_station_hub.focus_current_primary()
+	return true
+
+
+func open_steam_page() -> bool:
+	if _state != State.ACT1_COMPLETE or _is_gameplay_suspended():
+		return false
+	if _services == null or not _services.is_external_links_allowed():
+		return false
+	return _services.open_external_url(STEAM_PAGE_URL)
+
+
 func import_save_snapshot(data: Dictionary) -> bool:
 	if not _economy.from_save_dict(data):
 		return false
@@ -229,35 +301,55 @@ func import_save_snapshot(data: Dictionary) -> bool:
 	if _arena != null:
 		_arena.set_nebula_depletion(_economy.nebula_depletion)
 	_sync_station_full_ui()
-	if _economy.pending_perk_drafts > 0 and _state in [State.TITLE, State.SIPHON_RUN, State.STATION_HUB, State.PERK_DRAFT]:
-		if _state == State.TITLE or _state == State.SIPHON_RUN:
-			if _arena != null:
-				_arena.set_paused(true)
-				_arena.visible = false
-			if _hud != null:
-				_hud.show_station_mode()
-			_notify_gameplay_stop_if_needed()
+	if _economy.pending_act1_complete and _state in [State.TITLE, State.SIPHON_RUN, State.STATION_HUB, State.PERK_DRAFT, State.ACT1_COMPLETE]:
+		_ensure_station_open_for_import()
+		_pending_act1_is_repeat = false
+		_open_act1_complete()
+	elif not _economy.pending_act1_complete and _state == State.ACT1_COMPLETE:
+		if _station_hub != null:
+			_station_hub.close_act1_complete(false)
+		if _economy.pending_perk_drafts > 0:
+			_open_next_perk_draft(false)
+		else:
+			_set_state(State.STATION_HUB)
 			if _station_hub != null:
-				_station_hub.open_station(
-					_economy.aether_energy,
-					null,
-					0,
-					_is_gameplay_suspended(),
-					get_orbital_strike_cost(),
-					_economy.strikes_fired_count,
-					_economy.turbo_strike_unlocked,
-					is_turbo_strike_enabled(),
-					_economy.planet_restoration,
-					_economy.nebula_depletion,
-					can_afford_orbital_strike()
-				)
-				_sync_station_economy_ui()
+				_station_hub.focus_current_primary()
+	elif _economy.pending_perk_drafts > 0 and _state in [State.TITLE, State.SIPHON_RUN, State.STATION_HUB, State.PERK_DRAFT]:
+		_ensure_station_open_for_import()
 		_open_next_perk_draft(false)
 	elif _economy.pending_perk_drafts <= 0 and _state == State.PERK_DRAFT:
 		_set_state(State.STATION_HUB)
 		if _station_hub != null:
 			_station_hub.close_perk_draft(true)
 	return true
+
+
+func _ensure_station_open_for_import() -> void:
+	if _state != State.TITLE and _state != State.SIPHON_RUN:
+		return
+	if _arena != null:
+		_arena.set_paused(true)
+		_arena.visible = false
+	if _hud != null:
+		_hud.show_station_mode()
+	if _narrative_toast != null:
+		_narrative_toast.set_layout_context(true)
+	_notify_gameplay_stop_if_needed()
+	if _station_hub != null:
+		_station_hub.open_station(
+			_economy.aether_energy,
+			null,
+			0,
+			_is_gameplay_suspended(),
+			get_orbital_strike_cost(),
+			_economy.strikes_fired_count,
+			_economy.turbo_strike_unlocked,
+			is_turbo_strike_enabled(),
+			_economy.planet_restoration,
+			_economy.nebula_depletion,
+			can_afford_orbital_strike()
+		)
+		_sync_station_economy_ui()
 
 
 func get_orbital_strike_cost() -> int:
@@ -312,6 +404,7 @@ func fire_orbital_strike(energy_amount: int = -1) -> bool:
 	var credit: int = int(projection["credit"])
 	var target_rest: float = float(projection["target_restoration"])
 	var target_depl: float = float(projection["target_depletion"])
+	var will_complete_act1: bool = _economy.would_complete_quota(credit, UpgradeCatalog.ACT1_QUOTA_COUNT)
 	_economy.aether_energy -= spend
 	aether_energy_changed.emit(_economy.aether_energy)
 	_pending_strike = {
@@ -329,20 +422,17 @@ func fire_orbital_strike(energy_amount: int = -1) -> bool:
 			_economy.nebula_depletion,
 			target_rest,
 			target_depl,
-			is_turbo_strike_enabled()
+			is_turbo_strike_enabled(),
+			will_complete_act1
 		)
 		if not started:
 			_commit_orbital_strike(spend, credit, target_rest, target_depl)
 			_pending_strike.clear()
-			if _economy.pending_perk_drafts > 0:
-				_open_next_perk_draft(true)
-			else:
-				_set_state(State.STATION_HUB)
+			_route_post_strike_state()
 		return true
 	_commit_orbital_strike(spend, credit, target_rest, target_depl)
 	_pending_strike.clear()
-	if _economy.pending_perk_drafts > 0:
-		_open_next_perk_draft(true)
+	_route_post_strike_state()
 	return true
 
 
@@ -367,7 +457,12 @@ func is_turbo_strike_enabled() -> bool:
 
 
 func set_turbo_strike_enabled(enabled: bool) -> void:
-	if _state == State.ORBITAL_STRIKE or _state == State.PERK_DRAFT or _is_gameplay_suspended():
+	if (
+		_state == State.ORBITAL_STRIKE
+		or _state == State.PERK_DRAFT
+		or _state == State.ACT1_COMPLETE
+		or _is_gameplay_suspended()
+	):
 		return
 	if not _economy.turbo_strike_unlocked:
 		_economy.turbo_strike_enabled = false
@@ -437,6 +532,10 @@ func get_arena() -> SiphonRunArena:
 
 func get_hud() -> SiphonRunHud:
 	return _hud
+
+
+func get_narrative_toast() -> NarrativeToast:
+	return _narrative_toast
 
 
 func _resolve_platform_services() -> PlatformServicesNode:
@@ -509,6 +608,9 @@ func _connect_signals() -> void:
 		_station_hub.extra_run_ad_requested.connect(_on_station_extra_run_ad_requested)
 		_station_hub.blackout_requested.connect(_on_station_blackout_requested)
 		_station_hub.perk_selected_requested.connect(_on_station_perk_selected_requested)
+		_station_hub.continue_endless_requested.connect(_on_station_continue_endless_requested)
+		_station_hub.new_cycle_requested.connect(_on_station_new_cycle_requested)
+		_station_hub.steam_link_requested.connect(_on_station_steam_link_requested)
 	if _services != null:
 		if not _services.pause_changed.is_connected(_on_platform_pause_changed):
 			_services.pause_changed.connect(_on_platform_pause_changed)
@@ -600,6 +702,8 @@ func _on_arena_run_finished(result: SiphonRunResult) -> void:
 	_arena.set_paused(true)
 	_arena.visible = false
 	_hud.show_station_mode()
+	if _narrative_toast != null:
+		_narrative_toast.set_layout_context(true)
 	_set_state(State.STATION_HUB)
 	if _station_hub != null:
 		_station_hub.open_station(
@@ -638,6 +742,18 @@ func _commit_orbital_strike(
 	var completions: Array[Dictionary] = _economy.apply_quota_credit(credit_amount)
 	if not completions.is_empty():
 		_economy.pending_perk_drafts += completions.size()
+	var triggered_act1: bool = false
+	var newly_completed_act1: bool = false
+	if not _economy.endless_mode:
+		for entry: Dictionary in completions:
+			if int(entry["quota_index"]) == UpgradeCatalog.ACT1_QUOTA_COUNT:
+				triggered_act1 = true
+				break
+	if triggered_act1:
+		_pending_act1_is_repeat = _economy.act1_completed
+		newly_completed_act1 = not _economy.act1_completed
+		_economy.act1_completed = true
+		_economy.pending_act1_complete = true
 	if _arena != null:
 		_arena.set_nebula_depletion(_economy.nebula_depletion)
 	_sync_station_full_ui()
@@ -647,6 +763,10 @@ func _commit_orbital_strike(
 		legacy_points_changed.emit(_economy.legacy_points)
 		for entry: Dictionary in completions:
 			quota_paid_completed.emit(int(entry["quota_index"]), int(entry["legacy_gained"]))
+	if newly_completed_act1:
+		act1_completed.emit()
+	if _economy.strikes_fired_count == 1:
+		_trigger_narrative_beat(NarrativeCatalog.BEAT_FIRST_STRIKE)
 	orbital_strike_completed.emit(
 		energy_spent,
 		_economy.planet_restoration,
@@ -677,16 +797,53 @@ func _on_station_strike_finished() -> void:
 			float(_pending_strike["target_depletion"])
 		)
 	_pending_strike.clear()
-	if _economy.pending_perk_drafts > 0:
-		_open_next_perk_draft(true)
+	if _route_post_strike_state():
 		return
-	if _state == State.ORBITAL_STRIKE:
-		_set_state(State.STATION_HUB)
 	if _station_hub != null:
 		_station_hub.set_strike_cost(get_orbital_strike_cost(), _get_projected_strike_credit())
 		_station_hub.set_strike_affordable(can_afford_orbital_strike())
 		_sync_station_economy_ui()
 		_station_hub.focus_current_primary()
+
+
+func _route_post_strike_state() -> bool:
+	if _economy.pending_act1_complete:
+		_open_act1_complete()
+		return true
+	if _economy.pending_perk_drafts > 0:
+		_open_next_perk_draft(true)
+		return true
+	if _state == State.ORBITAL_STRIKE:
+		_set_state(State.STATION_HUB)
+	return false
+
+
+func _open_act1_complete() -> void:
+	_set_state(State.ACT1_COMPLETE)
+	if _narrative_toast != null:
+		_narrative_toast.hide_toast()
+	_trigger_narrative_beat(NarrativeCatalog.BEAT_ACT1_COMPLETE, false)
+	_sync_station_economy_ui()
+	if _station_hub != null:
+		_station_hub.open_act1_complete(
+			_economy.planet_restoration,
+			_economy.nebula_depletion,
+			_economy.legacy_points,
+			_economy.discovered_biomes.size(),
+			_pending_act1_is_repeat,
+			is_external_links_allowed()
+		)
+
+
+func _trigger_narrative_beat(beat_id: String, show_toast: bool = true) -> bool:
+	if not _economy.mark_narrative_seen(beat_id):
+		return false
+	var line_text: String = NarrativeCatalog.get_line(beat_id)
+	narrative_beat_triggered.emit(beat_id, line_text)
+	if show_toast and _narrative_toast != null:
+		_narrative_toast.set_layout_context(_state != State.SIPHON_RUN)
+		_narrative_toast.show_beat(beat_id, line_text, _is_gameplay_suspended())
+	return true
 
 
 func _open_next_perk_draft(emit_opened: bool) -> void:
@@ -775,6 +932,18 @@ func _on_station_perk_selected_requested(perk_id: String) -> void:
 	select_perk(perk_id)
 
 
+func _on_station_continue_endless_requested() -> void:
+	continue_endless()
+
+
+func _on_station_new_cycle_requested() -> void:
+	start_new_cycle()
+
+
+func _on_station_steam_link_requested() -> void:
+	open_steam_page()
+
+
 func _on_station_strike_fire_requested() -> void:
 	fire_orbital_strike()
 
@@ -827,6 +996,8 @@ func _sync_suspension_state(was_suspended: bool) -> void:
 	_arena.set_paused(suspended or _state != State.SIPHON_RUN)
 	if _station_hub != null:
 		_station_hub.set_paused(suspended)
+	if _narrative_toast != null:
+		_narrative_toast.set_paused(suspended)
 	_hud.set_paused_visible(suspended)
 	if _state == State.SIPHON_RUN and suspended != was_suspended:
 		if suspended:

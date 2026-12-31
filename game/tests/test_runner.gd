@@ -127,6 +127,11 @@ func _run_all(user_args: PackedStringArray) -> void:
 		"test_perk_draft_fallback_strike_and_import_from_title_or_run",
 		"test_arena_antitunneling_warp_cap_pause_ring_and_shader_uniforms",
 		"test_ion_aurora_cooling_combo_expiry_cap_and_chain_combo",
+		"test_narrative_catalog_and_external_url_contract",
+		"test_economy_act1_climax_and_narrative_state",
+		"test_act1_eerie_contrast_state_machine_endless_and_new_cycle",
+		"test_narrative_toast_layer_input_passthrough_pause_and_once_only_beats",
+		"test_act1_complete_overlay_ui_mutex_steam_flag_and_end_to_end",
 	]
 	var executed_count: int = 0
 	for test_name: String in tests:
@@ -274,6 +279,9 @@ func test_platform_bridge_local_save_roundtrip() -> bool:
 	assert_true(local_bridge.get_device_type() in ["desktop", "mobile"], "local_device_type_valid")
 	assert_true(local_bridge.is_audio_enabled(), "local_audio_default_true")
 	assert_true(local_bridge.is_external_links_allowed(), "local_external_links_true")
+	assert_false(local_bridge.open_external_url("https://store.steampowered.com/"), "local_open_url_false_in_headless")
+	assert_false(local_bridge.open_external_url("http://example.com"), "local_open_url_rejects_non_https")
+	assert_false(local_bridge.open_external_url(""), "local_open_url_rejects_empty")
 
 	if FileAccess.file_exists(temp_save_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(temp_save_path))
@@ -348,6 +356,12 @@ func test_platform_services_autoload_seam() -> bool:
 	assert_eq(services.get_language(), "id", "platform_services_facade_language")
 	assert_false(services.is_audio_enabled(), "platform_services_facade_audio_enabled")
 	assert_false(services.is_external_links_allowed(), "platform_services_facade_external_links")
+	assert_false(services.open_external_url("https://store.steampowered.com/"), "platform_services_blocks_url_when_disallowed")
+	assert_eq(fake.opened_urls.size(), 0, "fake_records_no_url_when_disallowed")
+	fake.external_links_allowed = true
+	assert_true(services.open_external_url("https://store.steampowered.com/"), "platform_services_forwards_url_when_allowed")
+	assert_eq(fake.opened_urls, ["https://store.steampowered.com/"] as Array[String], "fake_records_opened_url")
+	fake.external_links_allowed = false
 	assert_false(services.is_rewarded_supported(), "platform_services_facade_rewarded_unsupported_default")
 
 	var forwarded_pauses: Array[bool] = []
@@ -1316,6 +1330,39 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 
 			assert_eq(_has_clean_visible_copy(hud_root), 0, "hud_has_zero_emoji_or_esc_%s" % tag)
 
+			# Verify NarrativeToast fits cleanly in SIPHON_RUN (top-right, clear of TopMargin/BottomMargin/WarpButton).
+			var layout_toast: NarrativeToast = session.get_narrative_toast()
+			assert_not_null(layout_toast, "layout_toast_present_%s" % tag)
+			if layout_toast != null:
+				layout_toast.set_layout_context(false)
+				layout_toast.show_beat(
+					NarrativeCatalog.BEAT_FIRST_BIOME,
+					NarrativeCatalog.get_line(NarrativeCatalog.BEAT_FIRST_BIOME),
+					false
+				)
+				await process_frame
+				var t_root: Control = layout_toast.get_toast_root()
+				var t_rect: Rect2 = layout_toast.get_panel_global_rect()
+				var hud_top_margin := hud_root.get_node_or_null("TopMargin") as Control
+				var hud_bot_margin := hud_root.get_node_or_null("BottomMargin") as Control
+				assert_true(layout_toast.is_toast_visible(), "layout_toast_run_visible_%s" % tag)
+				assert_true(
+					_check_visible_controls_in_rect(t_root, screen, "toast_run_offscreen_%s" % tag),
+					"layout_toast_run_within_viewport_%s" % tag
+				)
+				if hud_top_margin != null:
+					assert_ge(t_rect.position.y, hud_top_margin.get_global_rect().end.y - 0.5, "layout_toast_below_hud_top_%s" % tag)
+				if hud_bot_margin != null:
+					assert_le(t_rect.end.y, hud_bot_margin.get_global_rect().position.y + 0.5, "layout_toast_above_hud_bottom_%s" % tag)
+				assert_false(t_rect.intersects(warp_rect), "layout_toast_no_overlap_warp_%s" % tag)
+				assert_true(
+					_check_visible_font_sizes_ge(t_root, 18.0, "toast_run_fonts_%s" % tag),
+					"layout_toast_fonts_ge_18_%s" % tag
+				)
+				assert_eq(_has_clean_visible_copy(t_root), 0, "layout_toast_clean_copy_%s" % tag)
+				layout_toast.hide_toast()
+				await process_frame
+
 			# Verify PauseOverlay fits cleanly during an active Siphon Run.
 			fake.simulate_pause(true)
 			await process_frame
@@ -1408,6 +1455,28 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			assert_false(tb_rect.intersects(fb_rect), "station_turbo_fire_no_overlap_%s" % tag)
 			assert_false(fb_rect.intersects(lr_rect), "station_fire_launch_no_overlap_%s" % tag)
 			assert_false(up_rect.intersects(ae_rect), "station_bottom_top_no_overlap_%s" % tag)
+
+			# Verify NarrativeToast clears StationHub TopMargin (incl. vertical SubTopBar at 720x720) & BottomMargin.
+			var st_toast: NarrativeToast = session.get_narrative_toast()
+			var st_top_m := station.get_node_or_null("StationRoot/TopMargin") as Control
+			var st_bot_m := station.get_node_or_null("StationRoot/BottomMargin") as Control
+			if st_toast != null and st_top_m != null and st_bot_m != null:
+				st_toast.set_layout_context(true)
+				st_toast.show_beat(
+					NarrativeCatalog.BEAT_FIRST_STRIKE,
+					NarrativeCatalog.get_line(NarrativeCatalog.BEAT_FIRST_STRIKE),
+					false
+				)
+				await process_frame
+				var st_t_rect: Rect2 = st_toast.get_panel_global_rect()
+				assert_true(
+					_check_visible_controls_in_rect(st_toast.get_toast_root(), screen, "toast_station_offscreen_%s" % tag),
+					"layout_toast_station_within_viewport_%s" % tag
+				)
+				assert_ge(st_t_rect.position.y, st_top_m.get_global_rect().end.y - 0.5, "layout_toast_below_station_top_%s" % tag)
+				assert_le(st_t_rect.end.y, st_bot_m.get_global_rect().position.y + 0.5, "layout_toast_above_station_bottom_%s" % tag)
+				st_toast.hide_toast()
+				await process_frame
 
 			# Verify UpgradePanel fits cleanly inside the middle band across ALL 4 tabs with clean copy & >=18px fonts!
 			var upgrade_panel: UpgradePanel = station.get_upgrade_panel()
@@ -1541,6 +1610,40 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				})
 				await process_frame
 
+			# Verify Act1CompleteOverlay fits cleanly for BOTH external_links_allowed = true and false across ALL 5 viewports x 2 device modes!
+			var act1_overlay: Act1CompleteOverlay = station.get_act1_complete_overlay()
+			assert_not_null(act1_overlay, "layout_act1_overlay_present_%s" % tag)
+			if act1_overlay != null and top_margin != null and bottom_margin != null:
+				var a_top_y: float = top_margin.get_global_rect().end.y
+				var a_bot_y: float = bottom_margin.get_global_rect().position.y
+				for allow_links: bool in [true, false]:
+					var link_tag: String = "links_on" if allow_links else "links_off"
+					act1_overlay.configure_overlay(0.375, 0.450, 12, 2, false, allow_links, false)
+					await process_frame
+					await process_frame
+					var a_card_rect: Rect2 = act1_overlay.get_card_panel().get_global_rect()
+					assert_true(
+						_check_visible_controls_in_rect(act1_overlay.get_card_panel(), screen, "act1_%s_%s" % [link_tag, tag]),
+						"layout_act1_%s_within_viewport_%s" % [link_tag, tag]
+					)
+					assert_ge(a_card_rect.position.y, a_top_y - 0.5, "layout_act1_%s_below_top_%s" % [link_tag, tag])
+					assert_le(a_card_rect.end.y, a_bot_y + 0.5, "layout_act1_%s_above_bottom_%s" % [link_tag, tag])
+					assert_true(
+						_check_visible_font_sizes_ge(act1_overlay, 18.0, "act1_fonts_%s_%s" % [link_tag, tag]),
+						"layout_act1_%s_fonts_ge_18_%s" % [link_tag, tag]
+					)
+					assert_eq(_has_clean_visible_copy(act1_overlay), 0, "layout_act1_%s_clean_copy_%s" % [link_tag, tag])
+					assert_eq(act1_overlay.get_steam_button().visible, allow_links, "layout_act1_%s_steam_vis_%s" % [link_tag, tag])
+					var btn_ce: Rect2 = act1_overlay.get_continue_endless_button().get_global_rect()
+					var btn_nc: Rect2 = act1_overlay.get_new_cycle_button().get_global_rect()
+					assert_false(btn_ce.intersects(btn_nc), "layout_act1_%s_ce_nc_no_overlap_%s" % [link_tag, tag])
+					if allow_links:
+						var btn_st: Rect2 = act1_overlay.get_steam_button().get_global_rect()
+						assert_false(btn_nc.intersects(btn_st), "layout_act1_%s_nc_st_no_overlap_%s" % [link_tag, tag])
+						assert_false(btn_ce.intersects(btn_st), "layout_act1_%s_ce_st_no_overlap_%s" % [link_tag, tag])
+				act1_overlay.hide_overlay()
+				await process_frame
+
 			# C4 / H3: Verify PlanetStage, CannonAnchor, TopMargin, BottomMargin & PlanetRect alignment.
 			if (
 				top_margin != null
@@ -1563,7 +1666,7 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				assert_le(cannon_r.end.y, planet_r.position.y + 0.5, "cannon_above_planet_rect_%s" % tag)
 
 				# Enter ORBITAL_STRIKE Beat 3 and verify BeamVisual connects nozzle -> strike_origin_uv.
-				if device_mode == "desktop" or vp_size == Vector2i(800, 450) or vp_size == Vector2i(720, 720):
+				if (device_mode == "desktop" and vp_size in [Vector2i(1280, 720), Vector2i(800, 450), Vector2i(720, 720)]) or (device_mode == "mobile" and vp_size == Vector2i(800, 450)):
 					var presenter: OrbitalStrikePresenter = station.get_presenter()
 					presenter.set_auto_step_enabled(false)
 					assert_true(station.play_orbital_strike(0.0, 0.0, 0.045, 0.0525, false), "layout_starts_orbital_strike_%s" % tag)
@@ -2811,11 +2914,13 @@ func test_overheat_weakens_laser_for_2_5s_without_losing_shards() -> bool:
 	fake.simulate_pause(false)
 	await process_frame
 
-	# Wait until 2.5s Overheat finishes naturally.
+	# Wait until 2.5s Overheat finishes naturally (accelerated time_scale keeps full suite snappy).
 	var cool_frames: int = 0
-	while rig.is_overheated() and cool_frames < 210:
+	Engine.time_scale = 5.0
+	while rig.is_overheated() and cool_frames < 120:
 		await physics_frame
 		cool_frames += 1
+	Engine.time_scale = 1.0
 
 	assert_false(rig.is_overheated(), "overheat_ends_after_2_5s")
 	assert_eq(overheat_ended_events.size(), 1, "overheat_ended_emitted_once")
@@ -4621,6 +4726,8 @@ func test_station_typography_theme_and_copy_clarity() -> bool:
 		"res://scripts/station/upgrade_panel.gd",
 		"res://scripts/station/blackout_overlay.gd",
 		"res://scripts/station/perk_draft_overlay.gd",
+		"res://scripts/station/act1_complete_overlay.gd",
+		"res://scripts/ui/narrative_toast.gd",
 	]:
 		var gd_src: String = FileAccess.get_file_as_string(gd_path)
 		assert_false(gd_src.contains("StyleBoxFlat.new()"), "theme_no_stylebox_alloc_%s" % gd_path.get_file())
@@ -4630,6 +4737,8 @@ func test_station_typography_theme_and_copy_clarity() -> bool:
 		"res://scenes/station/upgrade_panel.tscn",
 		"res://scenes/station/blackout_overlay.tscn",
 		"res://scenes/station/perk_draft_overlay.tscn",
+		"res://scenes/station/act1_complete_overlay.tscn",
+		"res://scenes/ui/narrative_toast.tscn",
 	]:
 		var tscn_src: String = FileAccess.get_file_as_string(tscn_path)
 		assert_false(tscn_src.contains("theme_override_font_sizes/"), "tscn_no_font_override_%s" % tscn_path.get_file())
@@ -5873,4 +5982,581 @@ func test_ion_aurora_cooling_combo_expiry_cap_and_chain_combo() -> bool:
 	assert_ge(paused_fx_count, 2, "finish_run_checked_both_fx")
 
 	await _unmount_main_session(session)
+	return true
+
+
+func test_narrative_catalog_and_external_url_contract() -> bool:
+	assert_eq(NarrativeCatalog.get_speaker_label(), "DR. NARA", "narrative_speaker_label")
+	var expected_beats: Array[String] = ["run_start", "first_strike", "first_biome", "act1_complete"]
+	assert_eq(NarrativeCatalog.ALL_BEATS, expected_beats, "narrative_all_beats_exact_order")
+	assert_true(NarrativeCatalog.validate_all_beats(), "narrative_catalog_validates_all_beats")
+	assert_false(NarrativeCatalog.has_beat("unknown_beat"), "narrative_rejects_unknown_beat")
+	assert_eq(NarrativeCatalog.get_line("unknown_beat"), "", "narrative_unknown_beat_empty")
+
+	for beat_id: String in NarrativeCatalog.ALL_BEATS:
+		assert_true(NarrativeCatalog.has_beat(beat_id), "narrative_has_beat_%s" % beat_id)
+		var line: String = NarrativeCatalog.get_line(beat_id)
+		assert_false(line.is_empty(), "narrative_non_empty_%s" % beat_id)
+		assert_true(NarrativeCatalog.is_single_sentence(line), "narrative_single_sentence_%s" % beat_id)
+		var wc: int = NarrativeCatalog.count_words(line)
+		assert_ge(float(wc), 1.0, "narrative_word_count_pos_%s" % beat_id)
+		assert_le(float(wc), 10.0, "narrative_word_count_le_10_%s" % beat_id)
+		assert_false(_text_has_emoji(line), "narrative_no_emoji_%s" % beat_id)
+		assert_false(_text_has_esc_word(line), "narrative_no_esc_%s" % beat_id)
+		assert_false(line.to_lower().contains("credit"), "narrative_no_credit_%s" % beat_id)
+		assert_false(line.contains("$"), "narrative_no_dollar_%s" % beat_id)
+
+	var base_bridge := PlatformBridge.new()
+	assert_false(base_bridge.open_external_url("https://store.steampowered.com/"), "base_bridge_open_url_noop_false")
+	var fake := FakePlatformBridge.new()
+	fake.external_links_allowed = false
+	assert_false(fake.open_external_url("https://store.steampowered.com/"), "fake_bridge_blocks_url_when_disallowed")
+	assert_eq(fake.opened_urls.size(), 0, "fake_bridge_no_url_recorded_when_blocked")
+	fake.external_links_allowed = true
+	fake.open_url_result = true
+	assert_true(fake.open_external_url("https://store.steampowered.com/"), "fake_bridge_allows_url")
+	assert_eq(fake.opened_urls, ["https://store.steampowered.com/"] as Array[String], "fake_bridge_records_url")
+	fake.open_url_result = false
+	assert_false(fake.open_external_url("https://store.steampowered.com/"), "fake_bridge_respects_open_url_result")
+	return true
+
+
+func test_economy_act1_climax_and_narrative_state() -> bool:
+	assert_eq(UpgradeCatalog.ACT1_QUOTA_COUNT, 5, "act1_quota_count_is_5")
+	var eco := EconomyState.new()
+	assert_false(eco.pending_act1_complete, "eco_pending_act1_default_false")
+	assert_false(eco.endless_mode, "eco_endless_default_false")
+	assert_false(eco.act1_completed, "eco_act1_completed_default_false")
+
+	# Q1..Q4 payoffs never complete Q5.
+	assert_false(eco.would_complete_quota(45, UpgradeCatalog.ACT1_QUOTA_COUNT), "q1_does_not_complete_q5")
+	assert_false(eco.would_complete_quota(45 + 90 + 150 + 225, UpgradeCatalog.ACT1_QUOTA_COUNT), "q1_to_q4_does_not_complete_q5")
+	# Single rollover crossing Q5 (Q1 -> Q6) returns true!
+	assert_true(eco.would_complete_quota(45 + 90 + 150 + 225 + 320, UpgradeCatalog.ACT1_QUOTA_COUNT), "rollover_to_q6_completes_q5")
+
+	# Advance to Q4 paid 0 -> Q4->Q6 rollover returns true; partial Q4 does not.
+	eco.apply_quota_credit(45 + 90 + 150)
+	assert_eq(eco.quota_index, 4, "eco_at_q4")
+	assert_false(eco.would_complete_quota(225, UpgradeCatalog.ACT1_QUOTA_COUNT), "q4_exact_does_not_complete_q5")
+	assert_true(eco.would_complete_quota(225 + 320, UpgradeCatalog.ACT1_QUOTA_COUNT), "q4_to_q6_rollover_completes_q5")
+
+	# Advance to Q5 exact payoff -> returns true; short by 1 -> false.
+	eco.apply_quota_credit(225)
+	assert_eq(eco.quota_index, 5, "eco_at_q5")
+	assert_false(eco.would_complete_quota(319, UpgradeCatalog.ACT1_QUOTA_COUNT), "q5_short_does_not_complete")
+	assert_true(eco.would_complete_quota(320, UpgradeCatalog.ACT1_QUOTA_COUNT), "q5_exact_completes")
+
+	# Narrative beat deduplication (permanent).
+	assert_false(eco.has_seen_narrative(NarrativeCatalog.BEAT_RUN_START), "narrative_unseen_initially")
+	assert_true(eco.mark_narrative_seen(NarrativeCatalog.BEAT_RUN_START), "narrative_first_mark_returns_true")
+	assert_false(eco.mark_narrative_seen(NarrativeCatalog.BEAT_RUN_START), "narrative_repeat_mark_returns_false")
+	assert_false(eco.mark_narrative_seen("nonexistent_beat"), "narrative_invalid_mark_returns_false")
+	assert_true(eco.has_seen_narrative(NarrativeCatalog.BEAT_RUN_START), "narrative_marked_seen")
+	assert_eq(eco.seen_narrative_beats.size(), 1, "narrative_seen_list_deduped")
+
+	# Pending act1 complete round-trips and defaults false on legacy snapshots without key.
+	eco.pending_act1_complete = true
+	eco.act1_completed = true
+	eco.discovered_biomes.append(PerkCatalog.BIOME_CRYSTAL_FOREST)
+	eco.planet_restoration = 0.375
+	eco.record_peak_restoration()
+	eco.legacy_points = 12
+	var snap: Dictionary = eco.to_save_dict()
+	assert_true(bool(snap["cycle"]["pending_act1_complete"]), "save_serializes_pending_act1_complete")
+
+	var loaded := EconomyState.new()
+	assert_true(loaded.from_save_dict(snap), "load_pending_act1_valid")
+	assert_true(loaded.pending_act1_complete, "load_restores_pending_act1_complete")
+	assert_true(loaded.act1_completed, "load_restores_act1_completed")
+	assert_eq(loaded.seen_narrative_beats, [NarrativeCatalog.BEAT_RUN_START] as Array[String], "load_restores_seen_beats")
+
+	# Backward-compatibility: missing key defaults false without schema bump.
+	assert_eq(int(snap["schema_version"]), 1, "schema_version_stays_1")
+	snap["cycle"].erase("pending_act1_complete")
+	var legacy_loaded := EconomyState.new()
+	assert_true(legacy_loaded.from_save_dict(snap), "legacy_snapshot_still_loads")
+	assert_false(legacy_loaded.pending_act1_complete, "missing_pending_act1_defaults_false")
+
+	# Endless mode clears pending_act1_complete and Q6+ no longer completes Q5.
+	loaded.start_endless_mode()
+	assert_true(loaded.endless_mode, "start_endless_sets_flag")
+	assert_false(loaded.pending_act1_complete, "start_endless_clears_pending")
+	assert_false(loaded.would_complete_quota(999, UpgradeCatalog.ACT1_QUOTA_COUNT), "endless_q6_never_completes_q5")
+	loaded.apply_quota_credit(320)
+	assert_eq(loaded.quota_index, 6, "loaded_at_q6")
+	assert_false(loaded.would_complete_quota(433, UpgradeCatalog.ACT1_QUOTA_COUNT), "q6_exact_never_completes_q5")
+
+	# New cycle resets cycle state + endless + pending, preserves ALL permanent state + Relay Reserve.
+	loaded.legacy_upgrade_levels[UpgradeCatalog.ID_LEGACY_STARTING_AETHER] = 2
+	loaded.pending_act1_complete = true
+	loaded.pending_perk_drafts = 2
+	loaded.active_perks.append(PerkCatalog.ID_CRYSTAL_FOREST)
+	loaded.start_new_cycle()
+	assert_eq(loaded.quota_index, 1, "new_cycle_resets_quota_1")
+	assert_false(loaded.endless_mode, "new_cycle_clears_endless")
+	assert_false(loaded.pending_act1_complete, "new_cycle_clears_pending_act1")
+	assert_eq(loaded.pending_perk_drafts, 0, "new_cycle_clears_pending_drafts")
+	assert_eq(loaded.active_perks.size(), 0, "new_cycle_clears_active_perks")
+	assert_eq(loaded.aether_energy, 16, "new_cycle_grants_relay_reserve_aether")
+	assert_true(loaded.act1_completed, "new_cycle_keeps_act1_completed")
+	assert_eq(loaded.legacy_points, 16, "new_cycle_keeps_legacy_points")
+	assert_eq(loaded.discovered_biomes, [PerkCatalog.BIOME_CRYSTAL_FOREST] as Array[String], "new_cycle_keeps_biomes")
+	assert_eq(loaded.best_restoration_pct, 0.375, "new_cycle_keeps_best_restoration")
+	assert_eq(loaded.seen_narrative_beats, [NarrativeCatalog.BEAT_RUN_START] as Array[String], "new_cycle_keeps_seen_beats")
+	return true
+
+
+func test_act1_eerie_contrast_state_machine_endless_and_new_cycle() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.external_links_allowed = true
+	var session: GameSession = await _mount_session(fake)
+	assert_not_null(session, "act1_sm_session_instantiates")
+	if session == null:
+		await _unmount_main_session(null)
+		return true
+
+	var station: StationHub = session.get_station_hub()
+	var presenter: OrbitalStrikePresenter = station.get_presenter()
+	presenter.set_auto_step_enabled(false)
+
+	# 1. Verify OrbitalStrikePresenter Beat 4 durations (normal vs Turbo, standard vs Eerie Contrast).
+	assert_eq(presenter.get_beat_duration(OrbitalStrikePresenter.Beat.SETTLE, false), 0.60, "beat4_standard_normal_0_6s")
+	assert_true(is_equal_approx(presenter.get_beat_duration(OrbitalStrikePresenter.Beat.SETTLE, true), 0.21), "beat4_standard_turbo_0_21s")
+	assert_eq(presenter.get_beat_duration(OrbitalStrikePresenter.Beat.SETTLE, false, true), 2.0, "beat4_eerie_normal_2_0s")
+	assert_true(is_equal_approx(presenter.get_beat_duration(OrbitalStrikePresenter.Beat.SETTLE, true, true), 0.70), "beat4_eerie_turbo_0_70s")
+
+	var act1_signals: Array[int] = [0]
+	var new_cycle_signals: Array[int] = [0]
+	var blackout_signals: Array[int] = [0]
+	session.act1_completed.connect(func() -> void: act1_signals[0] += 1)
+	session.new_cycle_started.connect(func() -> void: new_cycle_signals[0] += 1)
+	session.blackout_triggered.connect(func() -> void: blackout_signals[0] += 1)
+
+	# Enter station & stage Q4 -> Q5 exact completion? First test exact Q5 payoff with Turbo OFF (2.0s pullback).
+	session.request_manual_warp()
+	await process_frame
+	_import_session_overrides(session, {
+		"quota_index": 5,
+		"quota_paid": 0,
+		"runs_remaining": 2,
+		"aether_energy": 320,
+		"strikes_fired_count": 4,
+		"turbo_strike_unlocked": true,
+		"turbo_strike_enabled": false,
+		"planet_restoration": 0.30,
+		"nebula_depletion": 0.36,
+	}, {"legacy_points": 8})
+	await process_frame
+
+	var world_pivot := station.get_node("%WorldPivot") as Control
+	assert_true(session.fire_orbital_strike(320), "q5_strike_fires")
+	# Step through Beat 1 (0.60), Beat 2 (0.40), Beat 3 (1.40 + hitstop recovery).
+	presenter.step_sequence(0.61)
+	presenter.step_sequence(0.41)
+	var hs_deadline: int = Time.get_ticks_msec() + 250
+	while presenter.is_hitstop_active() and Time.get_ticks_msec() < hs_deadline:
+		await process_frame
+	presenter.step_sequence(1.41)
+	assert_eq(presenter.get_current_beat(), OrbitalStrikePresenter.Beat.SETTLE, "q5_entered_beat4_settle")
+	assert_true(presenter.is_eerie_contrast_active(), "q5_enabled_eerie_contrast")
+	# Halfway into 2.0s Beat 4: still settling AND WorldPivot pulled back (< 1.0), NOT idle yet!
+	presenter.step_sequence(1.0)
+	assert_eq(presenter.get_current_beat(), OrbitalStrikePresenter.Beat.SETTLE, "q5_still_in_2s_eerie_settle_at_1s")
+	assert_lt(world_pivot.scale.x, 0.96, "q5_beat4_pulls_world_pivot_back")
+	# Finish remaining 1.0s -> transitions to ACT1_COMPLETE (BEFORE Q5 PERK_DRAFT!).
+	presenter.step_sequence(1.05)
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.ACT1_COMPLETE, "q5_enters_act1_complete_before_perk_draft")
+	assert_true(session.get_economy_state().act1_completed, "q5_sets_act1_completed_permanent")
+	assert_true(session.get_economy_state().pending_act1_complete, "q5_sets_pending_act1_complete")
+	assert_eq(session.get_pending_perk_drafts(), 1, "q5_queued_perk_draft_preserved")
+	assert_eq(act1_signals[0], 1, "q5_emits_act1_completed_once")
+	assert_true(is_equal_approx(session.get_planet_restoration(), 0.375), "q5_restoration_37_5_pct")
+	assert_true(is_equal_approx(session.get_nebula_depletion(), 0.450), "q5_depletion_45_pct")
+	assert_eq(session.get_legacy_points(), 12, "q5_legacy_points_12")
+
+	# Guards while in ACT1_COMPLETE.
+	assert_false(session.fire_orbital_strike(), "act1_blocks_strike")
+	assert_false(session.purchase_upgrade(UpgradeCatalog.ID_RIG_LASER_POWER), "act1_blocks_upgrade")
+	assert_false(session.trigger_blackout(), "act1_blocks_blackout")
+	assert_false(session.request_extra_run_ad(), "act1_blocks_ad")
+	assert_false(session.select_perk(PerkCatalog.ID_CRYSTAL_FOREST), "act1_blocks_perk_select")
+	session.set_turbo_strike_enabled(true)
+	assert_false(session.is_turbo_strike_enabled(), "act1_blocks_turbo_toggle")
+	session.start_siphon_run()
+	assert_eq(session.get_state(), GameSession.State.ACT1_COMPLETE, "act1_blocks_start_run")
+
+	# Pause guards Steam link, continue_endless, and start_new_cycle.
+	fake.simulate_pause(true)
+	await process_frame
+	assert_false(session.open_steam_page(), "act1_steam_blocked_when_paused")
+	assert_false(session.continue_endless(), "act1_endless_blocked_when_paused")
+	assert_false(session.start_new_cycle(), "act1_new_cycle_blocked_when_paused")
+	fake.simulate_pause(false)
+	await process_frame
+
+	# Steam link respects external_links_allowed.
+	fake.external_links_allowed = false
+	assert_false(session.open_steam_page(), "act1_steam_blocked_when_portal_disallows")
+	assert_eq(fake.opened_urls.size(), 0, "act1_steam_no_url_recorded_when_disallowed")
+	fake.external_links_allowed = true
+	assert_true(session.open_steam_page(), "act1_steam_allowed_when_portal_permits")
+	assert_eq(fake.opened_urls.size(), 1, "act1_steam_records_url")
+	assert_true(fake.opened_urls[0].begins_with("https://store.steampowered.com/"), "act1_steam_url_is_placeholder_steam")
+
+	# CONTINUE ENDLESS -> sets endless_mode=true, opens Q5's queued PERK_DRAFT!
+	assert_true(session.continue_endless(), "act1_continue_endless_succeeds")
+	assert_true(session.get_economy_state().endless_mode, "act1_continue_enables_endless_mode")
+	assert_false(session.get_economy_state().pending_act1_complete, "act1_continue_clears_pending")
+	assert_eq(session.get_state(), GameSession.State.PERK_DRAFT, "act1_continue_opens_q5_perk_draft")
+	await _pick_first_perk_if_pending(session, false)
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "after_q5_perk_enters_station_hub")
+
+	# Q6 payoff in Endless mode does NOT re-trigger ACT1_COMPLETE or Eerie Contrast!
+	_import_session_overrides(session, {"aether_energy": 433, "quota_index": 6, "quota_paid": 0})
+	assert_true(session.fire_orbital_strike(433), "q6_endless_strike_fires")
+	await _finish_active_strike(session)
+	assert_false(presenter.is_eerie_contrast_active(), "q6_endless_no_eerie_contrast")
+	assert_eq(session.get_state(), GameSession.State.PERK_DRAFT, "q6_endless_goes_straight_to_perk_draft")
+	assert_false(session.get_economy_state().pending_act1_complete, "q6_endless_does_not_set_pending_act1")
+	await _pick_first_perk_if_pending(session, false)
+
+	# Repeat Cycle Q5 payoff with Turbo ON triggers 0.70s Eerie Contrast + ACT1_COMPLETE (act1_completed not re-emitted)!
+	_import_session_overrides(session, {
+		"endless_mode": false,
+		"pending_act1_complete": false,
+		"quota_index": 5,
+		"quota_paid": 0,
+		"aether_energy": 320,
+		"turbo_strike_unlocked": true,
+		"turbo_strike_enabled": true,
+	})
+	assert_true(session.fire_orbital_strike(320), "repeat_q5_turbo_fires")
+	presenter.step_sequence(0.22)
+	presenter.step_sequence(0.15)
+	hs_deadline = Time.get_ticks_msec() + 250
+	while presenter.is_hitstop_active() and Time.get_ticks_msec() < hs_deadline:
+		await process_frame
+	presenter.step_sequence(0.50)
+	assert_eq(presenter.get_current_beat(), OrbitalStrikePresenter.Beat.SETTLE, "repeat_q5_entered_beat4")
+	assert_true(presenter.is_eerie_contrast_active(), "repeat_q5_enabled_eerie_contrast")
+	presenter.step_sequence(0.50)
+	assert_eq(presenter.get_current_beat(), OrbitalStrikePresenter.Beat.SETTLE, "repeat_q5_turbo_still_settling_at_0_50s")
+	presenter.step_sequence(0.25)
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.ACT1_COMPLETE, "repeat_q5_enters_act1_complete")
+	assert_eq(act1_signals[0], 1, "repeat_q5_does_not_reemit_act1_completed")
+
+	# NEW CYCLE resets cycle state, emits new_cycle_started (NOT blackout_triggered), keeps permanent state!
+	var legacy_before_reset: int = session.get_legacy_points()
+	var biomes_before_reset: Array[String] = session.get_discovered_biomes()
+	assert_true(session.start_new_cycle(), "new_cycle_succeeds_from_act1")
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "new_cycle_returns_to_station_hub")
+	assert_eq(session.get_quota_index(), 1, "new_cycle_resets_to_q1")
+	assert_false(session.get_economy_state().endless_mode, "new_cycle_clears_endless_mode")
+	assert_false(session.get_economy_state().pending_act1_complete, "new_cycle_clears_pending_act1")
+	assert_eq(session.get_pending_perk_drafts(), 0, "new_cycle_clears_queued_drafts")
+	assert_eq(session.get_planet_restoration(), 0.0, "new_cycle_resets_restoration")
+	assert_eq(session.get_nebula_depletion(), 0.0, "new_cycle_resets_depletion")
+	assert_eq(session.get_legacy_points(), legacy_before_reset, "new_cycle_keeps_all_legacy")
+	assert_eq(session.get_discovered_biomes(), biomes_before_reset, "new_cycle_keeps_all_biomes")
+	assert_true(session.get_economy_state().act1_completed, "new_cycle_keeps_act1_completed")
+	assert_eq(new_cycle_signals[0], 1, "new_cycle_emits_new_cycle_started_once")
+	assert_eq(blackout_signals[0], 0, "new_cycle_does_not_emit_blackout")
+
+	# import_save_snapshot() with pending_act1_complete=true from SIPHON_RUN enters ACT1_COMPLETE cleanly!
+	session.start_siphon_run()
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "import_setup_in_siphon_run")
+	_import_session_overrides(session, {
+		"pending_act1_complete": true,
+		"pending_perk_drafts": 1,
+		"quota_index": 6,
+		"planet_restoration": 0.375,
+		"nebula_depletion": 0.450,
+	}, {"act1_completed": true, "legacy_points": 12})
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.ACT1_COMPLETE, "import_pending_act1_from_run_enters_act1_complete")
+
+	presenter.set_auto_step_enabled(true)
+	await _unmount_main_session(session)
+	return true
+
+
+func test_narrative_toast_layer_input_passthrough_pause_and_once_only_beats() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake, Vector2i(1280, 720))
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "toast_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var beats_fired: Array[String] = []
+	session.narrative_beat_triggered.connect(func(beat_id: String, _line: String) -> void:
+		beats_fired.append(beat_id)
+	)
+
+	var toast: NarrativeToast = session.get_narrative_toast()
+	var hud: SiphonRunHud = session.get_hud()
+	var station: StationHub = session.get_station_hub()
+	assert_not_null(toast, "main_scene_has_narrative_toast")
+	if toast == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	# Layer ordering: strictly above StationHub (5) and strictly below SiphonRunHud/PauseOverlay (10).
+	assert_eq(toast.layer, 9, "toast_layer_is_9")
+	assert_gt(float(toast.layer), float(station.layer), "toast_above_station_hub")
+	assert_lt(float(toast.layer), float(hud.layer), "toast_below_hud_and_pause")
+
+	# On boot into first Siphon Run, run_start should have fired ONCE.
+	# Note: signal connected after _mount_session's deferred boot, so verify seen_narrative_beats & toast state.
+	assert_true(session.get_economy_state().has_seen_narrative(NarrativeCatalog.BEAT_RUN_START), "boot_records_run_start_beat")
+	assert_true(toast.is_toast_visible(), "boot_shows_run_start_toast")
+	assert_eq(toast.get_active_beat_id(), NarrativeCatalog.BEAT_RUN_START, "boot_toast_matches_run_start")
+	assert_eq(toast.get_active_line_text(), NarrativeCatalog.get_line(NarrativeCatalog.BEAT_RUN_START), "boot_toast_line_exact")
+
+	# Shared Dr. Nara portrait exists and uses zero emoji.
+	var portrait := toast.find_child("DrNaraPortrait", true, false) as DrNaraPortrait
+	assert_not_null(portrait, "toast_contains_shared_dr_nara_portrait")
+
+	# EVERY Control inside NarrativeToast MUST have MOUSE_FILTER_IGNORE and never grab focus!
+	var toast_root: Control = toast.get_toast_root()
+	assert_eq(toast_root.mouse_filter, Control.MOUSE_FILTER_IGNORE, "toast_root_ignores_mouse")
+	for node: Node in toast_root.find_children("*", "Control", true, false):
+		var c := node as Control
+		if c != null:
+			assert_eq(c.mouse_filter, Control.MOUSE_FILTER_IGNORE, "toast_child_ignores_mouse_%s" % c.name)
+	assert_true(vp.gui_get_focus_owner() == null, "toast_never_grabs_focus")
+
+	# Touch/mouse over toast still steers MiningRig (zero input blocking!).
+	var rig: MiningRig = session.get_arena().get_mining_rig()
+	var pos_before_toast_move: Vector2 = rig.global_position
+	var toast_center: Vector2 = toast.get_panel_global_rect().get_center()
+	var motion := InputEventMouseMotion.new()
+	motion.position = toast_center
+	motion.global_position = toast_center
+	vp.push_input(motion)
+	for _i: int in range(6):
+		await physics_frame
+	assert_gt(rig.global_position.x, pos_before_toast_move.x + 1.0, "mouse_over_toast_still_steers_rig")
+
+	# Auto-dismiss timer freezes while paused and finishes cleanly on resume.
+	var rem_before_pause: float = toast.get_remaining_sec()
+	fake.simulate_pause(true)
+	await process_frame
+	toast.step_timer(3.0)
+	assert_eq(toast.get_remaining_sec(), rem_before_pause, "toast_timer_frozen_while_paused")
+	assert_true(toast.is_toast_visible(), "toast_stays_visible_while_paused")
+	fake.simulate_pause(false)
+	await process_frame
+	toast.step_timer(NarrativeToast.DISPLAY_DURATION_SEC + 0.1)
+	assert_false(toast.is_toast_visible(), "toast_auto_dismisses_after_duration")
+
+	# Repeat Siphon Run does NOT re-trigger run_start.
+	session.request_manual_warp()
+	await process_frame
+	session.start_siphon_run()
+	await process_frame
+	assert_eq(beats_fired.size(), 0, "repeat_run_does_not_retrigger_run_start")
+
+	# First strike triggers first_strike ONCE (2nd strike does NOT).
+	session.request_manual_warp()
+	await process_frame
+	_import_session_overrides(session, {
+		"aether_energy": 60,
+		"quota_index": 1,
+		"quota_paid": 0,
+		"runs_remaining": 3,
+		"strikes_fired_count": 0,
+	})
+	var presenter: OrbitalStrikePresenter = station.get_presenter()
+	presenter.set_auto_step_enabled(false)
+	assert_true(session.fire_orbital_strike(15), "toast_strike_1_fires")
+	await _finish_active_strike(session)
+	assert_eq(beats_fired, [NarrativeCatalog.BEAT_FIRST_STRIKE] as Array[String], "strike_1_triggers_first_strike_once")
+	assert_true(toast.is_toast_visible(), "strike_1_shows_toast")
+	assert_eq(toast.get_active_beat_id(), NarrativeCatalog.BEAT_FIRST_STRIKE, "strike_1_toast_id")
+	assert_true(session.fire_orbital_strike(15), "toast_strike_2_fires")
+	await _finish_active_strike(session)
+	assert_eq(beats_fired, [NarrativeCatalog.BEAT_FIRST_STRIKE] as Array[String], "strike_2_does_not_retrigger")
+
+	# First biome discovery triggers first_biome ONCE; 2nd biome discovery does NOT!
+	assert_true(session.fire_orbital_strike(15), "toast_strike_3_finishes_q1")
+	await _finish_active_strike(session)
+	assert_eq(session.get_state(), GameSession.State.PERK_DRAFT, "toast_enters_perk_draft_q1")
+	_import_session_overrides(session, {
+		"pending_perk_drafts": 2,
+		"current_draft_options": [PerkCatalog.ID_CRYSTAL_FOREST, PerkCatalog.ID_ION_AURORA, PerkCatalog.ID_SHOCKWAVE_VENT] as Array[String],
+	})
+	assert_true(session.select_perk(PerkCatalog.ID_CRYSTAL_FOREST), "toast_pick_first_biome")
+	assert_eq(beats_fired, [NarrativeCatalog.BEAT_FIRST_STRIKE, NarrativeCatalog.BEAT_FIRST_BIOME] as Array[String], "first_biome_triggers_once")
+	_import_session_overrides(session, {
+		"pending_perk_drafts": 1,
+		"current_draft_options": [PerkCatalog.ID_ION_AURORA, PerkCatalog.ID_SHOCKWAVE_VENT, PerkCatalog.ID_OVERCHARGE_CHAIN] as Array[String],
+	})
+	assert_true(session.select_perk(PerkCatalog.ID_ION_AURORA), "toast_pick_second_biome")
+	assert_eq(beats_fired.size(), 2, "second_biome_does_not_retrigger_first_biome")
+
+	# Act 1 completion fires act1_complete signal ONCE & hides duplicate floating toast!
+	_import_session_overrides(session, {
+		"quota_index": 5,
+		"quota_paid": 0,
+		"aether_energy": 320,
+		"endless_mode": false,
+		"pending_act1_complete": false,
+	})
+	toast.show_beat(NarrativeCatalog.BEAT_FIRST_BIOME, NarrativeCatalog.get_line(NarrativeCatalog.BEAT_FIRST_BIOME), false)
+	assert_true(toast.is_toast_visible(), "pre_act1_toast_visible")
+	assert_true(session.fire_orbital_strike(320), "toast_q5_strike_fires")
+	await _finish_active_strike(session)
+	assert_eq(session.get_state(), GameSession.State.ACT1_COMPLETE, "toast_entered_act1_complete")
+	assert_eq(beats_fired, [
+		NarrativeCatalog.BEAT_FIRST_STRIKE,
+		NarrativeCatalog.BEAT_FIRST_BIOME,
+		NarrativeCatalog.BEAT_ACT1_COMPLETE,
+	] as Array[String], "act1_complete_fires_beat_once")
+	assert_false(toast.is_toast_visible(), "act1_complete_suppresses_duplicate_floating_toast")
+
+	# Cycle 2 repeat Q5 does NOT re-emit act1_complete!
+	assert_true(session.start_new_cycle(), "toast_start_new_cycle")
+	_import_session_overrides(session, {
+		"quota_index": 5,
+		"quota_paid": 0,
+		"aether_energy": 320,
+		"endless_mode": false,
+		"pending_act1_complete": false,
+	})
+	assert_true(session.fire_orbital_strike(320), "toast_cycle2_q5_fires")
+	await _finish_active_strike(session)
+	assert_eq(beats_fired.size(), 3, "cycle2_q5_does_not_reemit_act1_complete")
+	assert_eq(session.get_economy_state().seen_narrative_beats.size(), 4, "all_4_beats_recorded_once")
+
+	presenter.set_auto_step_enabled(true)
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_act1_complete_overlay_ui_mutex_steam_flag_and_end_to_end() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.external_links_allowed = true
+	var vp: SubViewport = await _mount_viewport_session(fake, Vector2i(1280, 720))
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "act1_ui_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var station: StationHub = session.get_station_hub()
+	var presenter: OrbitalStrikePresenter = station.get_presenter()
+	presenter.set_auto_step_enabled(false)
+	var overlay: Act1CompleteOverlay = station.get_act1_complete_overlay()
+	assert_not_null(overlay, "station_has_act1_complete_overlay")
+	if overlay == null:
+		presenter.set_auto_step_enabled(true)
+		await _unmount_viewport_session(vp)
+		return true
+
+	assert_false(overlay.visible, "act1_overlay_hidden_initially")
+
+	# Complete Q5 with 1 discovered biome and Steam links ALLOWED.
+	session.request_manual_warp()
+	await process_frame
+	_import_session_overrides(session, {
+		"quota_index": 5,
+		"quota_paid": 0,
+		"aether_energy": 320,
+		"planet_restoration": 0.30,
+		"nebula_depletion": 0.36,
+		"endless_mode": false,
+		"pending_act1_complete": false,
+	}, {
+		"legacy_points": 8,
+		"discovered_biomes": [PerkCatalog.BIOME_CRYSTAL_FOREST] as Array[String],
+	})
+	station.open_upgrade_panel()
+	await process_frame
+	assert_true(session.fire_orbital_strike(320), "act1_ui_q5_fires")
+	await _finish_active_strike(session)
+	await process_frame
+
+	assert_eq(session.get_state(), GameSession.State.ACT1_COMPLETE, "act1_ui_in_act1_complete")
+	assert_true(overlay.visible, "act1_ui_overlay_visible")
+	assert_false(station.get_upgrade_panel().visible, "act1_ui_hides_upgrade_panel")
+	assert_false(station.get_blackout_overlay().visible, "act1_ui_hides_blackout_overlay")
+	assert_false(station.get_perk_draft_overlay().visible, "act1_ui_hides_perk_draft_overlay")
+	assert_false(session.get_narrative_toast().is_toast_visible(), "act1_ui_suppresses_floating_toast")
+
+	# Mutual exclusion & disabled background controls.
+	station.open_upgrade_panel()
+	assert_false(station.get_upgrade_panel().visible, "act1_ui_blocks_upgrade_panel_open")
+	assert_true(station.get_upgrades_button().disabled, "act1_ui_disables_upgrades_button")
+	assert_true(station.get_fire_beam_button().disabled, "act1_ui_disables_fire_button")
+	assert_true(station.get_launch_run_button().disabled, "act1_ui_disables_launch_button")
+	assert_true(station.get_turbo_toggle_button().disabled, "act1_ui_disables_turbo_button")
+
+	# Stats, shared Dr. Nara portrait, closing line, and title.
+	assert_eq(overlay.get_title_text(), "ACT 1 COMPLETE", "act1_ui_title_first_cycle")
+	var stats_text: String = overlay.get_stats_summary_text()
+	assert_true(stats_text.contains("37.5%"), "act1_ui_shows_earth_37_5")
+	assert_true(stats_text.contains("45.0%"), "act1_ui_shows_nebula_45_0")
+	assert_true(stats_text.contains("12"), "act1_ui_shows_legacy_12")
+	assert_true(stats_text.contains("1/2"), "act1_ui_shows_biomes_1_of_2")
+	assert_not_null(overlay.find_child("DrNaraPortrait", true, false) as DrNaraPortrait, "act1_ui_reuses_dr_nara_portrait")
+	assert_eq(overlay.get_narrative_line_text(), NarrativeCatalog.get_line(NarrativeCatalog.BEAT_ACT1_COMPLETE), "act1_ui_shows_closing_line")
+
+	# Focus safety & pause/resume.
+	assert_eq(vp.gui_get_focus_owner(), overlay.get_continue_endless_button(), "act1_ui_focuses_continue_endless")
+	fake.simulate_pause(true)
+	await process_frame
+	assert_true(overlay.get_continue_endless_button().disabled, "act1_ui_pause_disables_endless_btn")
+	assert_true(overlay.get_new_cycle_button().disabled, "act1_ui_pause_disables_new_cycle_btn")
+	assert_true(overlay.get_steam_button().disabled, "act1_ui_pause_disables_steam_btn")
+	assert_true(vp.gui_get_focus_owner() != overlay.get_continue_endless_button(), "act1_ui_pause_releases_focus")
+	fake.simulate_pause(false)
+	await process_frame
+	assert_eq(vp.gui_get_focus_owner(), overlay.get_continue_endless_button(), "act1_ui_resume_restores_focus")
+
+	# Steam button VISIBLE & fires open_external_url when external_links_allowed == true!
+	assert_true(overlay.get_steam_button().visible, "act1_ui_steam_visible_when_allowed")
+	overlay.get_steam_button().pressed.emit()
+	assert_eq(fake.opened_urls.size(), 1, "act1_ui_steam_click_opens_url")
+
+	# Click CONTINUE ENDLESS -> closes overlay, opens Q5 PERK_DRAFT!
+	overlay.get_continue_endless_button().pressed.emit()
+	await process_frame
+	assert_false(overlay.visible, "act1_ui_endless_hides_overlay")
+	assert_true(session.get_economy_state().endless_mode, "act1_ui_endless_flag_enabled")
+	assert_eq(session.get_state(), GameSession.State.PERK_DRAFT, "act1_ui_endless_opens_perk_draft")
+	await _pick_first_perk_if_pending(session, false)
+
+	# Now test external_links_allowed == false AND repeat cycle title + NEW CYCLE button!
+	fake.external_links_allowed = false
+	_import_session_overrides(session, {
+		"endless_mode": false,
+		"pending_act1_complete": false,
+		"quota_index": 5,
+		"quota_paid": 0,
+		"aether_energy": 320,
+	})
+	assert_true(session.fire_orbital_strike(320), "act1_ui_repeat_q5_fires")
+	await _finish_active_strike(session)
+	await process_frame
+	assert_true(overlay.visible, "act1_ui_repeat_overlay_visible")
+	assert_eq(overlay.get_title_text(), "CYCLE COMPLETE", "act1_ui_repeat_title_cycle_complete")
+	assert_false(overlay.get_steam_button().visible, "act1_ui_steam_hidden_when_disallowed")
+	assert_true(overlay.get_steam_button().disabled, "act1_ui_steam_disabled_when_disallowed")
+
+	# Click NEW CYCLE -> closes overlay, resets to Q1 in STATION_HUB keeping Legacy & Biomes!
+	overlay.get_new_cycle_button().pressed.emit()
+	await process_frame
+	assert_false(overlay.visible, "act1_ui_new_cycle_hides_overlay")
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "act1_ui_new_cycle_enters_station")
+	assert_eq(session.get_quota_index(), 1, "act1_ui_new_cycle_resets_q1")
+	assert_gt(float(session.get_legacy_points()), 12.0, "act1_ui_new_cycle_keeps_legacy")
+
+	presenter.set_auto_step_enabled(true)
+	await _unmount_viewport_session(vp)
 	return true

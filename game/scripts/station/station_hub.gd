@@ -13,6 +13,9 @@ signal upgrade_purchase_requested(upgrade_id: String)
 signal extra_run_ad_requested()
 signal blackout_requested()
 signal perk_selected_requested(perk_id: String)
+signal continue_endless_requested()
+signal new_cycle_requested()
+signal steam_link_requested()
 
 const HOLD_CHARGE_NORMAL_SEC: float = 0.45
 const HOLD_CHARGE_TURBO_SEC: float = 0.20
@@ -47,6 +50,7 @@ const DEFAULT_STRIKE_ORIGIN_UV: Vector2 = Vector2(0.5, 0.36)
 @onready var _upgrade_panel: UpgradePanel = %UpgradePanel
 @onready var _blackout_overlay: BlackoutOverlay = %BlackoutOverlay
 @onready var _perk_draft_overlay: PerkDraftOverlay = %PerkDraftOverlay
+@onready var _act1_complete_overlay: Act1CompleteOverlay = %Act1CompleteOverlay
 @onready var _turbo_toggle_button: Button = %TurboToggleButton
 @onready var _fire_beam_button: Button = %FireBeamButton
 @onready var _charge_progress_bar: ProgressBar = %ChargeProgressBar
@@ -57,6 +61,7 @@ var _is_visible_state: bool = false
 var _strike_affordable: bool = false
 var _is_striking: bool = false
 var _is_perk_draft: bool = false
+var _is_act1_complete: bool = false
 var _strike_cost: int = 15
 var _strike_credit: int = 15
 var _strikes_fired: int = 0
@@ -93,6 +98,10 @@ func _ready() -> void:
 		_blackout_overlay.blackout_requested.connect(_on_blackout_requested)
 	if _perk_draft_overlay != null:
 		_perk_draft_overlay.perk_selected_requested.connect(_on_perk_draft_selected_requested)
+	if _act1_complete_overlay != null:
+		_act1_complete_overlay.continue_endless_requested.connect(_on_act1_continue_endless_requested)
+		_act1_complete_overlay.new_cycle_requested.connect(_on_act1_new_cycle_requested)
+		_act1_complete_overlay.steam_link_requested.connect(_on_act1_steam_link_requested)
 	_station_root.resized.connect(_layout_orbital_rig)
 	_top_margin.resized.connect(_layout_orbital_rig)
 	_bottom_margin.resized.connect(_layout_orbital_rig)
@@ -202,6 +211,7 @@ func hide_station() -> void:
 	_is_visible_state = false
 	_is_striking = false
 	_is_perk_draft = false
+	_is_act1_complete = false
 	visible = false
 	_fired_this_hold = false
 	close_upgrade_panel(false)
@@ -209,6 +219,8 @@ func hide_station() -> void:
 		_blackout_overlay.visible = false
 	if _perk_draft_overlay != null:
 		_perk_draft_overlay.hide_draft()
+	if _act1_complete_overlay != null:
+		_act1_complete_overlay.hide_overlay()
 	_reset_charge()
 	if _presenter != null:
 		_presenter.cancel_strike()
@@ -278,7 +290,8 @@ func play_orbital_strike(
 	from_depletion: float,
 	target_restoration: float,
 	target_depletion: float,
-	turbo: bool
+	turbo: bool,
+	eerie_contrast: bool = false
 ) -> bool:
 	if _presenter == null:
 		return false
@@ -292,7 +305,8 @@ func play_orbital_strike(
 		from_depletion,
 		target_restoration,
 		target_depletion,
-		turbo
+		turbo,
+		eerie_contrast
 	)
 	if not started:
 		_is_striking = false
@@ -384,8 +398,50 @@ func get_perk_draft_overlay() -> PerkDraftOverlay:
 	return _perk_draft_overlay
 
 
+func open_act1_complete(
+	restoration: float,
+	depletion: float,
+	legacy_points: int,
+	discovered_biome_count: int,
+	is_repeat_cycle: bool,
+	external_links_allowed: bool
+) -> void:
+	_is_act1_complete = true
+	_is_perk_draft = false
+	close_upgrade_panel(false)
+	if _perk_draft_overlay != null:
+		_perk_draft_overlay.hide_draft()
+	_layout_orbital_rig()
+	_sync_blackout_overlay()
+	_sync_controls()
+	if _act1_complete_overlay != null:
+		_act1_complete_overlay.configure_overlay(
+			restoration,
+			depletion,
+			legacy_points,
+			discovered_biome_count,
+			is_repeat_cycle,
+			external_links_allowed,
+			_is_paused
+		)
+
+
+func close_act1_complete(restore_focus: bool = true) -> void:
+	_is_act1_complete = false
+	if _act1_complete_overlay != null:
+		_act1_complete_overlay.hide_overlay()
+	_sync_blackout_overlay()
+	_sync_controls()
+	if restore_focus:
+		_focus_primary_button()
+
+
+func get_act1_complete_overlay() -> Act1CompleteOverlay:
+	return _act1_complete_overlay
+
+
 func open_upgrade_panel() -> void:
-	if _upgrade_panel == null or _is_paused or _is_striking or _is_perk_draft or not _is_visible_state:
+	if _upgrade_panel == null or _is_paused or _is_striking or _is_perk_draft or _is_act1_complete or not _is_visible_state:
 		return
 	_upgrade_panel.visible = true
 	if _upgrades_button != null:
@@ -580,6 +636,13 @@ func _layout_orbital_rig() -> void:
 		_perk_draft_overlay.anchor_bottom = 0.0
 		_perk_draft_overlay.position = Vector2(10.0, band_top)
 		_perk_draft_overlay.size = Vector2(maxf(0.0, pivot_size.x - 20.0), band_height)
+	if _act1_complete_overlay != null:
+		_act1_complete_overlay.anchor_left = 0.0
+		_act1_complete_overlay.anchor_right = 0.0
+		_act1_complete_overlay.anchor_top = 0.0
+		_act1_complete_overlay.anchor_bottom = 0.0
+		_act1_complete_overlay.position = Vector2(10.0, band_top)
+		_act1_complete_overlay.size = Vector2(maxf(0.0, pivot_size.x - 20.0), band_height)
 
 	var side: float = minf(pivot_size.x, stage_height)
 	var expected_planet_rect := Rect2(
@@ -643,6 +706,9 @@ func _focus_primary_button() -> void:
 	var active: bool = _is_visible_state and not _is_paused and not _is_striking
 	if not active or not is_inside_tree():
 		return
+	if _is_act1_complete and _act1_complete_overlay != null and _act1_complete_overlay.visible:
+		_act1_complete_overlay.focus_primary_button()
+		return
 	if _is_perk_draft and _perk_draft_overlay != null and _perk_draft_overlay.visible:
 		_perk_draft_overlay.focus_first_button()
 		return
@@ -669,7 +735,7 @@ func _mark_input_handled() -> void:
 
 
 func _sync_controls() -> void:
-	var active: bool = _is_visible_state and not _is_paused and not _is_striking and not _is_perk_draft
+	var active: bool = _is_visible_state and not _is_paused and not _is_striking and not _is_perk_draft and not _is_act1_complete
 	var fire_enabled: bool = active and _strike_affordable
 	var turbo_active: bool = active and _turbo_unlocked
 	var launch_enabled: bool = active and _runs_remaining > 0
@@ -697,7 +763,9 @@ func _sync_controls() -> void:
 		_blackout_overlay.set_interaction_state(_is_paused, _is_striking)
 	if _perk_draft_overlay != null:
 		_perk_draft_overlay.set_paused(_is_paused)
-	if not active and not _is_perk_draft:
+	if _act1_complete_overlay != null:
+		_act1_complete_overlay.set_paused(_is_paused)
+	if not active and not _is_perk_draft and not _is_act1_complete:
 		_release_station_focus()
 
 
@@ -706,7 +774,7 @@ func _sync_blackout_overlay() -> void:
 		return
 	var panel_open: bool = _upgrade_panel != null and _upgrade_panel.visible
 	_blackout_overlay.configure_state(
-		_deadline_reached and not panel_open and not _is_perk_draft,
+		_deadline_reached and not panel_open and not _is_perk_draft and not _is_act1_complete,
 		_quota_paid,
 		_quota_target,
 		_strike_affordable,
@@ -718,7 +786,7 @@ func _sync_blackout_overlay() -> void:
 
 
 func _can_charge_fire() -> bool:
-	return _is_visible_state and not _is_paused and not _is_striking and not _is_perk_draft and _strike_affordable
+	return _is_visible_state and not _is_paused and not _is_striking and not _is_perk_draft and not _is_act1_complete and _strike_affordable
 
 
 func _is_holding_fire() -> bool:
@@ -778,7 +846,7 @@ func _on_fire_button_mouse_exited() -> void:
 
 
 func _on_turbo_toggled(toggled_on: bool) -> void:
-	if not _turbo_unlocked or _is_paused or not _is_visible_state or _is_striking or _is_perk_draft:
+	if not _turbo_unlocked or _is_paused or not _is_visible_state or _is_striking or _is_perk_draft or _is_act1_complete:
 		if _turbo_toggle_button != null:
 			_turbo_toggle_button.set_pressed_no_signal(_turbo_enabled)
 		return
@@ -806,14 +874,14 @@ func _release_station_focus() -> void:
 
 
 func _on_launch_run_pressed() -> void:
-	if _is_paused or not _is_visible_state or _is_striking or _is_perk_draft or _runs_remaining <= 0:
+	if _is_paused or not _is_visible_state or _is_striking or _is_perk_draft or _is_act1_complete or _runs_remaining <= 0:
 		return
 	close_upgrade_panel(false)
 	launch_run_requested.emit()
 
 
 func _on_upgrades_button_pressed() -> void:
-	if _is_paused or not _is_visible_state or _is_striking or _is_perk_draft:
+	if _is_paused or not _is_visible_state or _is_striking or _is_perk_draft or _is_act1_complete:
 		return
 	if _upgrade_panel != null and _upgrade_panel.visible:
 		close_upgrade_panel(true)
@@ -842,6 +910,24 @@ func _on_perk_draft_selected_requested(perk_id: String) -> void:
 	if _is_paused or not _is_perk_draft:
 		return
 	perk_selected_requested.emit(perk_id)
+
+
+func _on_act1_continue_endless_requested() -> void:
+	if _is_paused or not _is_act1_complete:
+		return
+	continue_endless_requested.emit()
+
+
+func _on_act1_new_cycle_requested() -> void:
+	if _is_paused or not _is_act1_complete:
+		return
+	new_cycle_requested.emit()
+
+
+func _on_act1_steam_link_requested() -> void:
+	if _is_paused or not _is_act1_complete:
+		return
+	steam_link_requested.emit()
 
 
 func _format_end_reason_short(reason: SiphonRunResult.EndReason) -> String:

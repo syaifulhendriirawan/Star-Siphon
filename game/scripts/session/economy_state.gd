@@ -24,6 +24,7 @@ var turbo_strike_enabled: bool = false
 var planet_restoration: float = 0.0
 var nebula_depletion: float = 0.0
 var endless_mode: bool = false
+var pending_act1_complete: bool = false
 
 # --- Permanent State (retained 100% across Blackouts) ---
 var legacy_points: int = 0
@@ -299,6 +300,53 @@ func apply_quota_credit(credit: int) -> Array[Dictionary]:
 	return completions
 
 
+func would_complete_quota(credit: int, target_quota_index: int) -> bool:
+	if endless_mode or target_quota_index < 1 or quota_index > target_quota_index:
+		return false
+	var remaining_credit: int = maxi(0, credit)
+	var sim_index: int = quota_index
+	var sim_paid: int = quota_paid
+	var sim_target: int = quota_target
+	while remaining_credit > 0 and sim_index <= target_quota_index:
+		var q_needed: int = _get_needed_for_quota(sim_paid, sim_target)
+		if q_needed <= 0:
+			if sim_index == target_quota_index:
+				return true
+			sim_index += 1
+			sim_paid = 0
+			sim_target = UpgradeCatalog.get_quota_target(sim_index)
+			continue
+		if remaining_credit < q_needed:
+			return false
+		if sim_index == target_quota_index:
+			return true
+		remaining_credit -= q_needed
+		sim_index += 1
+		sim_paid = 0
+		sim_target = UpgradeCatalog.get_quota_target(sim_index)
+	return false
+
+
+func has_seen_narrative(beat_id: String) -> bool:
+	return not beat_id.is_empty() and seen_narrative_beats.has(beat_id)
+
+
+func mark_narrative_seen(beat_id: String) -> bool:
+	if not NarrativeCatalog.has_beat(beat_id) or seen_narrative_beats.has(beat_id):
+		return false
+	seen_narrative_beats.append(beat_id)
+	return true
+
+
+func start_endless_mode() -> void:
+	endless_mode = true
+	pending_act1_complete = false
+
+
+func start_new_cycle() -> void:
+	reset_cycle_for_blackout()
+
+
 func reset_cycle_for_blackout() -> void:
 	record_peak_restoration()
 	quota_index = 1
@@ -318,6 +366,7 @@ func reset_cycle_for_blackout() -> void:
 	planet_restoration = 0.0
 	nebula_depletion = 0.0
 	endless_mode = false
+	pending_act1_complete = false
 
 
 func to_save_dict() -> Dictionary:
@@ -347,6 +396,7 @@ func to_save_dict() -> Dictionary:
 			"planet_restoration": planet_restoration,
 			"nebula_depletion": nebula_depletion,
 			"endless_mode": endless_mode,
+			"pending_act1_complete": pending_act1_complete,
 		},
 		"permanent": {
 			"legacy_points": legacy_points,
@@ -395,6 +445,7 @@ func from_save_dict(data: Dictionary) -> bool:
 	planet_restoration = clampf(_read_float(cycle, "planet_restoration", 0.0), 0.0, 1.0)
 	nebula_depletion = clampf(_read_float(cycle, "nebula_depletion", 0.0), 0.0, 1.0)
 	endless_mode = _read_bool(cycle, "endless_mode", false)
+	pending_act1_complete = _read_bool(cycle, "pending_act1_complete", false)
 
 	legacy_points = maxi(0, _read_int(permanent, "legacy_points", 0))
 	_load_clamped_levels(permanent.get("legacy_upgrade_levels", {}), UpgradeCatalog.LEGACY_IDS, legacy_upgrade_levels)
