@@ -56,7 +56,7 @@ layout_mode = 2
 [node name="TagLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card0/CardVBox/MetaRow"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_type_variation = &"PerkTagTacticalLabel"
+theme_type_variation = &"PerkTagBiomeLabel"
 text = "BIOME"
 
 [node name="StackLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card0/CardVBox/MetaRow"]
@@ -80,6 +80,7 @@ autowrap_mode = 3
 [node name="CardSpacer" type="Control" parent="BackdropPanel/OuterVBox/CardsBox/Card0/CardVBox"]
 layout_mode = 2
 size_flags_vertical = 3
+mouse_filter = 2
 
 [node name="SelectButton" type="Button" parent="BackdropPanel/OuterVBox/CardsBox/Card0/CardVBox"]
 custom_minimum_size = Vector2(0, 38)
@@ -103,7 +104,7 @@ layout_mode = 2
 [node name="TagLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card1/CardVBox/MetaRow"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_type_variation = &"PerkTagTacticalLabel"
+theme_type_variation = &"PerkTagBiomeLabel"
 text = "BIOME"
 
 [node name="StackLabel" type="Label" parent="BackdropPanel/OuterVBox/CardsBox/Card1/CardVBox/MetaRow"]
@@ -127,6 +128,7 @@ autowrap_mode = 3
 [node name="CardSpacer" type="Control" parent="BackdropPanel/OuterVBox/CardsBox/Card1/CardVBox"]
 layout_mode = 2
 size_flags_vertical = 3
+mouse_filter = 2
 
 [node name="SelectButton" type="Button" parent="BackdropPanel/OuterVBox/CardsBox/Card1/CardVBox"]
 custom_minimum_size = Vector2(0, 38)
@@ -174,6 +176,7 @@ autowrap_mode = 3
 [node name="CardSpacer" type="Control" parent="BackdropPanel/OuterVBox/CardsBox/Card2/CardVBox"]
 layout_mode = 2
 size_flags_vertical = 3
+mouse_filter = 2
 
 [node name="SelectButton" type="Button" parent="BackdropPanel/OuterVBox/CardsBox/Card2/CardVBox"]
 custom_minimum_size = Vector2(0, 38)

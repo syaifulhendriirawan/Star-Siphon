@@ -146,14 +146,7 @@ func set_paused(paused: bool) -> void:
 		for child: Node in _hazards_layer.get_children():
 			if child is PulsarWave:
 				(child as PulsarWave).set_paused(paused or not _is_running)
-	if _effects_layer != null:
-		for child: Node in _effects_layer.get_children():
-			if child is HeatVentRing:
-				(child as HeatVentRing).set_paused(paused)
-			elif child is ComboPopEffect:
-				(child as ComboPopEffect).set_paused(paused)
-			elif child is OverchargeChainEffect:
-				(child as OverchargeChainEffect).set_paused(paused)
+	_set_effects_paused(paused)
 	if _camera != null:
 		_camera.set_paused(paused)
 
@@ -262,42 +255,38 @@ func get_camera_rotation() -> float:
 	return _camera.rotation if _camera != null else 0.0
 
 
-func get_active_vent_effect_count() -> int:
+func _count_active_effects(effect_type: Variant) -> int:
 	var count: int = 0
 	if _effects_layer == null:
 		return count
 	for child: Node in _effects_layer.get_children():
-		if child is HeatVentRing and not child.is_queued_for_deletion():
+		if is_instance_of(child, effect_type) and not child.is_queued_for_deletion():
 			count += 1
 	return count
+
+
+func _set_effects_paused(paused: bool) -> void:
+	if _effects_layer == null:
+		return
+	for child: Node in _effects_layer.get_children():
+		if child is TimedArenaEffect:
+			(child as TimedArenaEffect).set_paused(paused)
+
+
+func get_active_vent_effect_count() -> int:
+	return _count_active_effects(HeatVentRing)
 
 
 func get_combo_count() -> int:
 	return _combo_count
 
 
-func get_combo_timer() -> float:
-	return _combo_timer
-
-
 func get_active_combo_effect_count() -> int:
-	var count: int = 0
-	if _effects_layer == null:
-		return count
-	for child: Node in _effects_layer.get_children():
-		if child is ComboPopEffect and not child.is_queued_for_deletion():
-			count += 1
-	return count
+	return _count_active_effects(ComboPopEffect)
 
 
 func get_active_chain_effect_count() -> int:
-	var count: int = 0
-	if _effects_layer == null:
-		return count
-	for child: Node in _effects_layer.get_children():
-		if child is OverchargeChainEffect and not child.is_queued_for_deletion():
-			count += 1
-	return count
+	return _count_active_effects(OverchargeChainEffect)
 
 
 func get_live_crystals() -> Array[StarCrystal]:
@@ -374,6 +363,7 @@ func _finish_run(reason: SiphonRunResult.EndReason) -> void:
 		for child: Node in _hazards_layer.get_children():
 			if child is PulsarWave:
 				(child as PulsarWave).set_paused(true)
+	_set_effects_paused(true)
 	var elapsed: float = maxf(0.0, _active_duration - _time_remaining)
 	var result := SiphonRunResult.new(
 		_star_shards,
@@ -440,10 +430,10 @@ func _spawn_random_crystal(avoid_pos: Vector2, min_avoid_dist: float) -> void:
 		chosen_pos = candidate
 		break
 
-	var is_rich: bool = _rng.randf() < 0.25
-	var hp: float = 64.0 if is_rich else 38.0
-	var reward: int = 5 if is_rich else 3
-	spawn_crystal_at(chosen_pos, hp, reward, is_rich)
+	var is_large: bool = _rng.randf() < 0.25
+	var hp: float = 64.0 if is_large else 38.0
+	var reward: int = 5 if is_large else 3
+	spawn_crystal_at(chosen_pos, hp, reward, is_large)
 
 
 func _is_too_close_to_existing_crystal(world_pos: Vector2, min_spacing: float) -> bool:

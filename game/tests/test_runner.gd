@@ -123,6 +123,10 @@ func _run_all(user_args: PackedStringArray) -> void:
 		"test_shockwave_vent_and_overcharge_chain_effects",
 		"test_magnetic_surge_and_emergency_warp_boost_effects",
 		"test_mutation_perk_end_to_end_cycle_and_blackout_persistence",
+		"test_perk_save_validation_and_json_roundtrip",
+		"test_perk_draft_fallback_strike_and_import_from_title_or_run",
+		"test_arena_antitunneling_warp_cap_pause_ring_and_shader_uniforms",
+		"test_ion_aurora_cooling_combo_expiry_cap_and_chain_combo",
 	]
 	var executed_count: int = 0
 	for test_name: String in tests:
@@ -1370,9 +1374,14 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				"planet_restoration": 1.0,
 				"nebula_depletion": 1.0,
 			}, {"legacy_points": 99})
-			station.set_last_run_receipt(long_res, 99)
+			station.set_last_run_receipt(long_res, 124, 25)
 			await process_frame
 			await process_frame
+			assert_eq(
+				station.get_receipt_text(),
+				"EMERGENCY WARP | +99 -> +124 Aether (+25 warp)",
+				"station_long_emergency_receipt_text_%s" % tag
+			)
 			assert_true(
 				_check_visible_controls_in_rect(station_root, screen, "station_long_offscreen_%s" % tag),
 				"station_long_strings_within_viewport_%s" % tag
@@ -5145,6 +5154,9 @@ func test_perk_draft_overlay_ui_focus_pause_and_mutex() -> bool:
 		"pending_perk_drafts": 2,
 		"current_draft_options": ["crystal_forest", "ion_aurora", "shockwave_vent"] as Array[String],
 		"active_perks": ["crystal_forest"] as Array[String],
+		"strikes_fired_count": 3,
+		"turbo_strike_unlocked": true,
+		"turbo_strike_enabled": false,
 	})
 	await process_frame
 	await process_frame
@@ -5156,6 +5168,43 @@ func test_perk_draft_overlay_ui_focus_pause_and_mutex() -> bool:
 	assert_true(station.get_turbo_toggle_button().disabled, "perk_ui_disables_turbo_btn")
 	assert_true(station.get_fire_beam_button().disabled, "perk_ui_disables_fire_btn")
 	assert_true(station.get_launch_run_button().disabled, "perk_ui_disables_launch_btn")
+	# Direct signal guards inside StationHub while PERK_DRAFT is active (even if unlocked/emitted directly).
+	var turbo_emitted: Array[bool] = []
+	var turbo_cb := func(val: bool) -> void: turbo_emitted.append(val)
+	var launch_emitted: Array[bool] = []
+	var launch_cb := func() -> void: launch_emitted.append(true)
+	station.turbo_toggled.connect(turbo_cb)
+	station.launch_run_requested.connect(launch_cb)
+	station.get_turbo_toggle_button().toggled.emit(true)
+	station.get_launch_run_button().pressed.emit()
+	station.get_upgrades_button().pressed.emit()
+	await process_frame
+	assert_eq(turbo_emitted.size(), 0, "perk_ui_station_guards_turbo_toggled")
+	assert_false(station.get_turbo_toggle_button().button_pressed, "perk_ui_station_reverts_turbo_pressed")
+	assert_eq(launch_emitted.size(), 0, "perk_ui_station_guards_launch_pressed")
+	assert_false(upgrade_panel.visible, "perk_ui_station_guards_upgrades_pressed")
+	station.turbo_toggled.disconnect(turbo_cb)
+	station.launch_run_requested.disconnect(launch_cb)
+	# Verify placeholder scene defaults in perk_draft_overlay.tscn match Biome tag variation & spacer mouse_filter.
+	var packed_overlay: PackedScene = load("res://scenes/station/perk_draft_overlay.tscn") as PackedScene
+	var fresh_overlay := packed_overlay.instantiate() as PerkDraftOverlay
+	assert_eq(
+		(fresh_overlay.find_child("Card0", true, false).find_child("TagLabel", true, false) as Label).theme_type_variation,
+		&"PerkTagBiomeLabel",
+		"perk_tscn_card0_tag_biome_variation"
+	)
+	assert_eq(
+		(fresh_overlay.find_child("Card1", true, false).find_child("TagLabel", true, false) as Label).theme_type_variation,
+		&"PerkTagBiomeLabel",
+		"perk_tscn_card1_tag_biome_variation"
+	)
+	for spacer_card: String in ["Card0", "Card1", "Card2"]:
+		assert_eq(
+			(fresh_overlay.find_child(spacer_card, true, false).find_child("CardSpacer", true, false) as Control).mouse_filter,
+			Control.MOUSE_FILTER_IGNORE,
+			"perk_tscn_%s_spacer_mouse_ignore" % spacer_card.to_lower()
+		)
+	fresh_overlay.free()
 	assert_eq(overlay.get_card_count(), 3, "perk_ui_renders_3_cards")
 	assert_eq(overlay.get_card_perk_id(0), "crystal_forest", "perk_ui_card0_id")
 	assert_eq(overlay.get_card_perk_id(1), "ion_aurora", "perk_ui_card1_id")
@@ -5453,7 +5502,7 @@ func test_magnetic_surge_and_emergency_warp_boost_effects() -> bool:
 	assert_eq(session.get_last_emergency_warp_bonus(), 10, "ewb_shield_depleted_bonus_10")
 	assert_eq(session.get_last_aether_gained(), 50, "ewb_shield_depleted_total_50")
 	assert_eq(session.get_aether_energy(), 130, "ewb_aether_energy_accumulated_130")
-	assert_true(session.get_station_hub().get_receipt_text().contains("(+10)"), "ewb_receipt_shows_bonus_10")
+	assert_true(session.get_station_hub().get_receipt_text().contains("(+10 warp)"), "ewb_receipt_shows_bonus_10")
 
 	#    (e) Small base (8 shards, 1 stack -> min floor +4 -> 12 Aether).
 	_import_session_overrides(session, {"runs_remaining": 3})
@@ -5536,6 +5585,292 @@ func test_mutation_perk_end_to_end_cycle_and_blackout_persistence() -> bool:
 	assert_eq(session.get_perk_stacks("crystal_forest"), 0, "e2e_blackout_clears_active_cf")
 	assert_eq(float(planet_mat.get_shader_parameter("crystal_forest_active")), 0.0, "e2e_blackout_clears_shader")
 	assert_true(session.get_discovered_biomes().has("crystal_forest"), "e2e_blackout_keeps_discovered_cf")
+
+	await _unmount_main_session(session)
+	return true
+
+
+func test_perk_save_validation_and_json_roundtrip() -> bool:
+	# 1. JSON.stringify -> JSON.parse_string round-trip preserves perk_rng_state identically.
+	var src := EconomyState.new()
+	src.set_perk_draft_seed(314159)
+	src.pending_perk_drafts = 2
+	var first_draw: Array[String] = src.prepare_perk_draft()
+	assert_eq(first_draw.size(), 3, "json_src_first_draw_3")
+	var json_text: String = JSON.stringify(src.to_save_dict())
+	var parsed: Variant = JSON.parse_string(json_text)
+	assert_true(parsed is Dictionary, "json_roundtrip_parsed_dict")
+	var dst := EconomyState.new()
+	assert_true(dst.from_save_dict(parsed as Dictionary), "json_roundtrip_loads_ok")
+	assert_eq(dst.current_draft_options, first_draw, "json_roundtrip_keeps_current_options")
+	# Advance both after picking option 0 and confirm identical next draft options (RNG state intact).
+	assert_true(bool(src.apply_perk_choice(first_draw[0])["accepted"]), "json_src_pick0")
+	assert_true(bool(dst.apply_perk_choice(first_draw[0])["accepted"]), "json_dst_pick0")
+	assert_eq(dst.prepare_perk_draft(), src.prepare_perk_draft(), "json_roundtrip_rng_state_matches")
+
+	# 2. Corrupt / oversized pending_perk_drafts clamped to [0, 10] and non-strings dropped.
+	var corrupt: Dictionary = src.to_save_dict()
+	corrupt["cycle"]["pending_perk_drafts"] = 999
+	corrupt["cycle"]["active_perks"] = ["overcharge_burst", 42, {"bad": 1}, null, true, "crystal_forest"]
+	corrupt["permanent"]["discovered_biomes"] = ["crystal_forest", 99, null]
+	corrupt["permanent"]["seen_narrative_beats"] = ["beat1", {"x": 2}]
+	assert_true(dst.from_save_dict(corrupt), "corrupt_save_loads_defensively")
+	assert_eq(dst.pending_perk_drafts, 10, "corrupt_pending_clamped_max_10")
+	assert_eq(dst.active_perks, ["overcharge_burst", "crystal_forest"] as Array[String], "corrupt_active_perks_strings_only_keeps_unknown")
+	assert_eq(dst.discovered_biomes, ["crystal_forest"] as Array[String], "corrupt_biomes_strings_only")
+	assert_eq(dst.seen_narrative_beats, ["beat1"] as Array[String], "corrupt_beats_strings_only")
+
+	var neg_pending: Dictionary = src.to_save_dict()
+	neg_pending["cycle"]["pending_perk_drafts"] = -3
+	neg_pending["cycle"]["current_draft_options"] = ["crystal_forest", "ion_aurora", "shockwave_vent"]
+	assert_true(dst.from_save_dict(neg_pending), "neg_pending_loads_ok")
+	assert_eq(dst.pending_perk_drafts, 0, "neg_pending_clamped_to_0")
+	assert_eq(dst.current_draft_options.size(), 0, "options_cleared_when_pending_0")
+
+	# 3. Invalid, duplicate, or truncated current_draft_options cleared & regenerated cleanly.
+	for bad_case: Array in [
+		["crystal_forest", "crystal_forest", "ion_aurora"],
+		["crystal_forest", "not_a_real_perk", "ion_aurora"],
+		["crystal_forest", "ion_aurora"],
+		["crystal_forest", "ion_aurora", "shockwave_vent", "magnetic_surge"],
+	]:
+		var bad_snap: Dictionary = src.to_save_dict()
+		bad_snap["cycle"]["pending_perk_drafts"] = 1
+		bad_snap["cycle"]["current_draft_options"] = bad_case
+		assert_true(dst.from_save_dict(bad_snap), "bad_options_loads_ok")
+		assert_eq(dst.current_draft_options.size(), 0, "bad_options_cleared_on_load")
+		var regen: Array[String] = dst.prepare_perk_draft()
+		assert_eq(regen.size(), 3, "bad_options_regenerates_3")
+		assert_true(regen[0] != regen[1] and regen[1] != regen[2] and regen[0] != regen[2], "bad_options_regenerates_unique_3")
+
+	# 4. Legacy v1 save missing perk_rng_state resets RNG to default seed when loaded onto a used EconomyState.
+	var fresh := EconomyState.new()
+	fresh.pending_perk_drafts = 1
+	var fresh_draw: Array[String] = fresh.prepare_perk_draft()
+	var used := EconomyState.new()
+	used.set_perk_draft_seed(987654)
+	used.pending_perk_drafts = 1
+	used.prepare_perk_draft()
+	var legacy_v1: Dictionary = EconomyState.new().to_save_dict()
+	(legacy_v1["cycle"] as Dictionary).erase("pending_perk_drafts")
+	(legacy_v1["cycle"] as Dictionary).erase("current_draft_options")
+	(legacy_v1["cycle"] as Dictionary).erase("perk_rng_state")
+	assert_true(used.from_save_dict(legacy_v1), "legacy_v1_onto_used_loads_ok")
+	used.pending_perk_drafts = 1
+	assert_eq(used.prepare_perk_draft(), fresh_draw, "legacy_v1_resets_perk_rng_state_to_default")
+
+	return true
+
+
+func test_perk_draft_fallback_strike_and_import_from_title_or_run() -> bool:
+	var fake := FakePlatformBridge.new()
+	# 1. import_save_snapshot() during State.TITLE (before deferred _begin_initial_boot runs!).
+	var services: PlatformServicesNode = _get_platform_services()
+	assert_not_null(services, "import_title_services_present")
+	services.set_bridge(fake)
+	var packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var title_session := packed.instantiate() as GameSession
+	root.add_child(title_session)
+	# Immediately import mid-draft snapshot while still in State.TITLE (before deferred boot).
+	assert_eq(title_session.get_state(), GameSession.State.TITLE, "import_title_starts_in_title")
+	_import_session_overrides(title_session, {
+		"pending_perk_drafts": 1,
+		"current_draft_options": ["crystal_forest", "ion_aurora", "shockwave_vent"] as Array[String],
+	})
+	assert_eq(title_session.get_state(), GameSession.State.PERK_DRAFT, "import_title_enters_perk_draft")
+	assert_true(title_session.get_station_hub().visible, "import_title_shows_station_hub")
+	assert_true(title_session.get_station_hub().get_perk_draft_overlay().visible, "import_title_shows_overlay")
+	assert_false(title_session.get_arena().visible, "import_title_hides_arena")
+	# Wait 2 frames so deferred _begin_initial_boot() executes — must NOT overwrite PERK_DRAFT with SIPHON_RUN!
+	await process_frame
+	await process_frame
+	assert_eq(title_session.get_state(), GameSession.State.PERK_DRAFT, "boot_does_not_overwrite_imported_perk_draft")
+	assert_true(title_session.get_station_hub().get_perk_draft_overlay().visible, "boot_keeps_overlay_visible")
+	await _unmount_main_session(title_session)
+
+	# 2. import_save_snapshot() during active State.SIPHON_RUN pauses/hides arena, shows station & draft overlay.
+	var session: GameSession = await _mount_session(fake)
+	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "import_run_starts_in_siphon_run")
+	_import_session_overrides(session, {
+		"pending_perk_drafts": 1,
+		"current_draft_options": ["crystal_forest", "ion_aurora", "magnetic_surge"] as Array[String],
+	})
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.PERK_DRAFT, "import_run_enters_perk_draft")
+	assert_false(session.get_arena().visible, "import_run_hides_arena")
+	assert_true(session.get_arena().is_paused(), "import_run_pauses_arena")
+	assert_true(session.get_station_hub().visible, "import_run_shows_station_hub")
+	assert_true(session.get_station_hub().get_perk_draft_overlay().visible, "import_run_shows_overlay")
+
+	# Pick perk -> transitions to STATION_HUB cleanly and can launch next run.
+	assert_true(session.select_perk("crystal_forest"), "import_run_pick_perk_ok")
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "import_run_returns_station_hub")
+
+	# 3. Fallback fire_orbital_strike() when play_orbital_strike() returns false (presenter busy) opens PERK_DRAFT on quota payoff.
+	_import_session_overrides(session, {"aether_energy": 60, "quota_index": 1, "quota_paid": 0, "runs_remaining": 3})
+	var opened_events: Array[int] = []
+	var opened_cb := func(_opts: Array[String], cnt: int) -> void: opened_events.append(cnt)
+	session.perk_draft_opened.connect(opened_cb)
+	var presenter: OrbitalStrikePresenter = session.get_station_hub().get_presenter()
+	presenter.set_auto_step_enabled(false)
+	assert_true(presenter.start_strike(0.0, 0.0, 0.05, 0.05, false), "fallback_draft_make_presenter_busy")
+	assert_true(session.fire_orbital_strike(45), "fallback_draft_strike_fires")
+	presenter.cancel_strike()
+	presenter.set_auto_step_enabled(true)
+	assert_eq(session.get_quota_index(), 2, "fallback_draft_quota_committed")
+	assert_eq(session.get_pending_perk_drafts(), 1, "fallback_draft_pending_1")
+	assert_eq(session.get_state(), GameSession.State.PERK_DRAFT, "fallback_draft_opens_perk_draft")
+	assert_eq(opened_events.size(), 1, "fallback_draft_emits_opened_once")
+	assert_true(session.get_station_hub().get_perk_draft_overlay().visible, "fallback_draft_overlay_visible")
+	session.perk_draft_opened.disconnect(opened_cb)
+
+	await _unmount_main_session(session)
+	return true
+
+
+func test_arena_antitunneling_warp_cap_pause_ring_and_shader_uniforms() -> bool:
+	# 1. Magnetic Surge 2-stack at 30 Hz (delta = 1/30) MUST NOT tunnel past the rig!
+	var shard_scene: PackedScene = load("res://scenes/arena/star_shard_pickup.tscn") as PackedScene
+	var shard := shard_scene.instantiate() as StarShardPickup
+	root.add_child(shard)
+	shard.global_position = Vector2(30.0, 0.0)
+	var accel_mult: float = PerkCatalog.get_magnetic_surge_accel_mult(2)
+	var speed_mult: float = PerkCatalog.get_magnetic_surge_speed_mult(2)
+	shard.launch(Vector2(-shard.max_pull_speed * speed_mult, 0.0))
+	var collected_flag: Array[bool] = []
+	shard.collected.connect(func(_amt: int) -> void: collected_flag.append(true))
+	shard.step_pickup(1.0 / 30.0, Vector2.ZERO, PerkCatalog.MAGNETIC_SURGE_RADIUS, 28.0, accel_mult, speed_mult)
+	assert_eq(collected_flag.size(), 1, "ms_2stack_30hz_no_tunneling")
+	if is_instance_valid(shard) and not shard.is_queued_for_deletion():
+		shard.queue_free()
+	await process_frame
+
+	# 2. Emergency Warp Boost stack balance cap: stack 1 unchanged (+25%, min +4), capped at 75%!
+	assert_eq(PerkCatalog.get_emergency_warp_bonus(40, 1), 10, "ewb_cap_stack1_40")
+	assert_eq(PerkCatalog.get_emergency_warp_bonus(8, 1), 4, "ewb_cap_stack1_floor_4")
+	assert_eq(PerkCatalog.get_emergency_warp_bonus(40, 2), 20, "ewb_cap_stack2_40")
+	assert_eq(PerkCatalog.get_emergency_warp_bonus(40, 3), 30, "ewb_cap_stack3_40")
+	assert_eq(PerkCatalog.get_emergency_warp_bonus(40, 4), 30, "ewb_cap_stack4_capped_75pct")
+	assert_eq(PerkCatalog.get_emergency_warp_bonus(100, 4), 75, "ewb_cap_stack4_100_capped_75")
+	assert_eq(PerkCatalog.get_emergency_warp_bonus(8, 4), 6, "ewb_cap_stack4_8_no_suicide_exploit")
+	assert_eq(PerkCatalog.get_emergency_warp_bonus(0, 4), 0, "ewb_cap_zero_base_0")
+
+	# 3. ComboPopEffect centered draw_string box (96px wide, no width=-1.0).
+	var combo_src: String = FileAccess.get_file_as_string("res://scripts/arena/combo_pop_effect.gd")
+	assert_true(combo_src.contains("Vector2(-48.0, rise_y)"), "combo_pop_centered_origin")
+	assert_true(combo_src.contains("96.0"), "combo_pop_centered_width_96")
+	assert_false(combo_src.contains("-1.0"), "combo_pop_no_unbounded_width")
+
+	# 4. MiningRig pause ring cleanup & reset.
+	var rig_src: String = FileAccess.get_file_as_string("res://scripts/arena/mining_rig.gd")
+	var reset_start: int = rig_src.find("func reset_for_run(")
+	var set_active_start: int = rig_src.find("func set_active(")
+	var reset_body: String = rig_src.substr(reset_start, set_active_start - reset_start)
+	assert_true(reset_body.contains("_magnet_pulse_phase = 0.0"), "rig_resets_magnet_pulse_phase_in_reset_for_run")
+	assert_true(reset_body.contains("queue_redraw()"), "rig_reset_for_run_queues_redraw")
+	assert_true(rig_src.contains("_mobile_boost_held = false\n\t\tqueue_redraw()"), "rig_set_paused_queues_redraw")
+
+	# 5. planet_sphere.gdshader promotes biome/rim colors to source_color uniforms & blends outer_halo.
+	var shader: Shader = load("res://shaders/planet_sphere.gdshader") as Shader
+	assert_not_null(shader, "planet_shader_loads")
+	var uniform_names: Array[String] = []
+	for u: Dictionary in shader.get_shader_uniform_list():
+		uniform_names.append(str(u.get("name", "")))
+	for expected_u: String in [
+		"forest_primary_color",
+		"forest_secondary_color",
+		"aurora_primary_color",
+		"aurora_secondary_color",
+		"aurora_rim_color",
+	]:
+		assert_true(uniform_names.has(expected_u), "planet_shader_uniform_%s" % expected_u)
+	var shader_code: String = FileAccess.get_file_as_string("res://shaders/planet_sphere.gdshader")
+	assert_true(shader_code.contains("uniform vec4 forest_primary_color : source_color"), "planet_shader_forest_source_color")
+	assert_true(shader_code.contains("uniform vec4 aurora_primary_color : source_color"), "planet_shader_aurora_source_color")
+	assert_true(shader_code.contains("uniform vec4 aurora_rim_color : source_color"), "planet_shader_rim_source_color")
+	assert_true(shader_code.contains("mix(atmo_color.rgb, aurora_rim_color.rgb, ion_aurora_active"), "planet_shader_halo_blends_ion_aurora")
+
+	return true
+
+
+func test_ion_aurora_cooling_combo_expiry_cap_and_chain_combo() -> bool:
+	var fake := FakePlatformBridge.new()
+	var session: GameSession = await _mount_session(fake)
+	assert_not_null(session, "ia_extra_session_instantiates")
+	if session == null:
+		await _unmount_main_session(null)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+	arena.clear_harvestables()
+	await process_frame
+
+	# 1. Actual cooling over physics frames: baseline vs Ion Aurora (+45%).
+	rig.set_device_type("mobile")
+	var saved_rise: float = rig.heat_rise_rate
+	rig.heat_rise_rate = 300.0
+	rig.set_mobile_boost_held(true)
+	for _f: int in range(10):
+		await physics_frame
+	rig.set_mobile_boost_held(false)
+	rig.heat_rise_rate = saved_rise
+	var start_heat_base: float = rig.get_siphon_heat()
+	assert_gt(start_heat_base, 30.0, "ia_cool_base_has_heat")
+	for _f: int in range(10):
+		await physics_frame
+	var cooled_base: float = start_heat_base - rig.get_siphon_heat()
+
+	# Reset heat and apply Ion Aurora x1.
+	rig.reset_for_run(arena.get_arena_bounds().get_center())
+	_import_session_overrides(session, {"active_perks": ["ion_aurora"] as Array[String]})
+	rig.heat_rise_rate = 300.0
+	rig.set_mobile_boost_held(true)
+	for _f: int in range(10):
+		await physics_frame
+	rig.set_mobile_boost_held(false)
+	rig.heat_rise_rate = saved_rise
+	var start_heat_ia: float = rig.get_siphon_heat()
+	for _f: int in range(10):
+		await physics_frame
+	var cooled_ia: float = start_heat_ia - rig.get_siphon_heat()
+	assert_gt(cooled_ia, cooled_base * 1.35, "ia_cools_significantly_faster_over_physics_frames")
+
+	# 2. Combo cap (10) & 3.0s expiry.
+	arena.clear_harvestables()
+	await process_frame
+	for i: int in range(12):
+		var c: StarCrystal = arena.spawn_crystal_at(Vector2(-300.0 + float(i) * 40.0, -100.0), 10.0, 2, false)
+		c.apply_damage(20.0)
+	assert_eq(arena.get_combo_count(), PerkCatalog.ION_AURORA_COMBO_CAP, "ia_combo_capped_at_10")
+	# Simulate 3.05s of run time -> combo expires back to 0.
+	arena._physics_process(3.05)
+	assert_eq(arena.get_combo_count(), 0, "ia_combo_expires_after_3s")
+
+	# 3. Ion Aurora + Overcharge Chain combo interaction: large shatter chains small neighbor -> combo 2 + FX!
+	arena.clear_harvestables()
+	await process_frame
+	_import_session_overrides(session, {"active_perks": ["ion_aurora", "overcharge_chain"] as Array[String]})
+	var large_c: StarCrystal = arena.spawn_crystal_at(Vector2(0.0, 0.0), 10.0, 5, true)
+	var neighbor_c: StarCrystal = arena.spawn_crystal_at(Vector2(80.0, 0.0), 20.0, 3, false)
+	assert_true(large_c.apply_damage(20.0), "ia_oc_large_shatters")
+	assert_false(neighbor_c.is_alive(), "ia_oc_chain_shatters_neighbor")
+	assert_eq(arena.get_combo_count(), 2, "ia_oc_chain_advances_combo_to_2")
+	assert_ge(arena.get_active_combo_effect_count(), 1, "ia_oc_spawns_combo_pop_fx")
+	assert_ge(arena.get_active_chain_effect_count(), 1, "ia_oc_spawns_chain_fx")
+
+	# 4. _finish_run() pauses active arena effects (no runaway animations while hidden behind station).
+	arena.warp_out(SiphonRunResult.EndReason.MANUAL_WARP)
+	await process_frame
+	var fx_layer: Node = arena.get_node_or_null("EffectsLayer")
+	assert_not_null(fx_layer, "ia_oc_effects_layer_present")
+	var paused_fx_count: int = 0
+	for child: Node in fx_layer.get_children():
+		if child is TimedArenaEffect:
+			paused_fx_count += 1
+			assert_true((child as TimedArenaEffect).is_paused(), "finish_run_pauses_active_fx_%s" % child.name)
+	assert_ge(paused_fx_count, 2, "finish_run_checked_both_fx")
 
 	await _unmount_main_session(session)
 	return true

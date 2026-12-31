@@ -227,10 +227,15 @@ static func get_magnetic_surge_speed_mult(stacks: int) -> float:
 	return 1.8 + 0.3 * float(stacks - 1)
 
 
+const EMERGENCY_WARP_BONUS_PER_STACK: float = 0.25
+const EMERGENCY_WARP_MAX_RATIO: float = 0.75
+const EMERGENCY_WARP_MIN_FLOOR: int = 4
+
 static func get_emergency_warp_bonus(base_aether: int, stacks: int) -> int:
 	if stacks <= 0 or base_aether <= 0:
 		return 0
-	return maxi(4 * stacks, roundi(float(base_aether) * 0.25 * float(stacks)))
+	var bonus_ratio: float = minf(EMERGENCY_WARP_BONUS_PER_STACK * float(stacks), EMERGENCY_WARP_MAX_RATIO)
+	return maxi(EMERGENCY_WARP_MIN_FLOOR, roundi(float(base_aether) * bonus_ratio))
 
 
 static func _shuffle_strings(items: Array[String], rng: RandomNumberGenerator) -> void:

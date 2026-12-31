@@ -51,8 +51,9 @@ func step_pickup(
 		var drag_blend: float = 1.0 - exp(-scatter_drag * delta)
 		_velocity = _velocity.lerp(Vector2.ZERO, drag_blend)
 
+	var prev_pos: Vector2 = global_position
 	global_position += _velocity * delta
-	if global_position.distance_to(rig_pos) <= pickup_radius:
+	if Geometry2D.get_closest_point_to_segment(rig_pos, prev_pos, global_position).distance_to(rig_pos) <= pickup_radius:
 		_collect()
 
 

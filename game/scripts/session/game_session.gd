@@ -229,7 +229,29 @@ func import_save_snapshot(data: Dictionary) -> bool:
 	if _arena != null:
 		_arena.set_nebula_depletion(_economy.nebula_depletion)
 	_sync_station_full_ui()
-	if _economy.pending_perk_drafts > 0 and (_state == State.STATION_HUB or _state == State.PERK_DRAFT):
+	if _economy.pending_perk_drafts > 0 and _state in [State.TITLE, State.SIPHON_RUN, State.STATION_HUB, State.PERK_DRAFT]:
+		if _state == State.TITLE or _state == State.SIPHON_RUN:
+			if _arena != null:
+				_arena.set_paused(true)
+				_arena.visible = false
+			if _hud != null:
+				_hud.show_station_mode()
+			_notify_gameplay_stop_if_needed()
+			if _station_hub != null:
+				_station_hub.open_station(
+					_economy.aether_energy,
+					null,
+					0,
+					_is_gameplay_suspended(),
+					get_orbital_strike_cost(),
+					_economy.strikes_fired_count,
+					_economy.turbo_strike_unlocked,
+					is_turbo_strike_enabled(),
+					_economy.planet_restoration,
+					_economy.nebula_depletion,
+					can_afford_orbital_strike()
+				)
+				_sync_station_economy_ui()
 		_open_next_perk_draft(false)
 	elif _economy.pending_perk_drafts <= 0 and _state == State.PERK_DRAFT:
 		_set_state(State.STATION_HUB)
@@ -312,10 +334,15 @@ func fire_orbital_strike(energy_amount: int = -1) -> bool:
 		if not started:
 			_commit_orbital_strike(spend, credit, target_rest, target_depl)
 			_pending_strike.clear()
-			_set_state(State.STATION_HUB)
+			if _economy.pending_perk_drafts > 0:
+				_open_next_perk_draft(true)
+			else:
+				_set_state(State.STATION_HUB)
 		return true
 	_commit_orbital_strike(spend, credit, target_rest, target_depl)
 	_pending_strike.clear()
+	if _economy.pending_perk_drafts > 0:
+		_open_next_perk_draft(true)
 	return true
 
 
@@ -586,9 +613,9 @@ func _on_arena_run_finished(result: SiphonRunResult) -> void:
 			is_turbo_strike_enabled(),
 			_economy.planet_restoration,
 			_economy.nebula_depletion,
-			can_afford_orbital_strike()
+			can_afford_orbital_strike(),
+			emergency_bonus
 		)
-		_station_hub.set_last_run_receipt(result, gained, emergency_bonus)
 		_sync_station_economy_ui()
 	_notify_gameplay_stop_if_needed()
 	aether_energy_changed.emit(_economy.aether_energy)
@@ -662,7 +689,7 @@ func _on_station_strike_finished() -> void:
 		_station_hub.focus_current_primary()
 
 
-func _open_next_perk_draft(emit_signal: bool) -> void:
+func _open_next_perk_draft(emit_opened: bool) -> void:
 	var options: Array[String] = _economy.prepare_perk_draft()
 	if options.is_empty():
 		_economy.pending_perk_drafts = 0
@@ -675,7 +702,7 @@ func _open_next_perk_draft(emit_signal: bool) -> void:
 	_sync_station_economy_ui()
 	if _station_hub != null:
 		_station_hub.open_perk_draft(options.duplicate(), _economy.pending_perk_drafts, _economy)
-	if emit_signal:
+	if emit_opened:
 		perk_draft_opened.emit(options.duplicate(), _economy.pending_perk_drafts)
 
 

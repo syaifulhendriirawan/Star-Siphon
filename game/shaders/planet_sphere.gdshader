@@ -16,6 +16,11 @@ uniform vec4 rock_light_color : source_color = vec4(0.24, 0.27, 0.33, 1.0);
 uniform vec4 bio_primary_color : source_color = vec4(0.18, 0.92, 0.72, 1.0);
 uniform vec4 bio_secondary_color : source_color = vec4(0.32, 0.76, 1.0, 1.0);
 uniform vec4 atmo_color : source_color = vec4(0.28, 0.84, 1.0, 1.0);
+uniform vec4 forest_primary_color : source_color = vec4(0.10, 0.94, 0.56, 1.0);
+uniform vec4 forest_secondary_color : source_color = vec4(0.24, 1.0, 0.80, 1.0);
+uniform vec4 aurora_primary_color : source_color = vec4(0.20, 0.95, 1.0, 1.0);
+uniform vec4 aurora_secondary_color : source_color = vec4(0.90, 0.28, 0.96, 1.0);
+uniform vec4 aurora_rim_color : source_color = vec4(0.86, 0.32, 0.96, 1.0);
 
 float hash21(vec2 p) {
 	vec2 q = fract(p * vec2(123.34, 456.21));
@@ -52,7 +57,8 @@ void fragment() {
 	float r = length(p);
 	// Soft outer atmospheric halo around the limb.
 	float outer_halo = (1.0 - smoothstep(0.99, 1.09, r)) * smoothstep(0.90, 1.0, r);
-	vec3 halo_rgb = atmo_color.rgb * mix(0.28, 0.85, restoration);
+	vec3 rim_rgb = mix(atmo_color.rgb, aurora_rim_color.rgb, ion_aurora_active * 0.42);
+	vec3 halo_rgb = rim_rgb * mix(0.28, 0.85, restoration);
 	float halo_alpha = outer_halo * mix(0.22, 0.60, restoration);
 
 	if (r > 1.02) {
@@ -91,13 +97,13 @@ void fragment() {
 		float glow_mask = clamp(max(bio_mask, global_vein), 0.0, 1.0);
 
 		vec3 bio_rgb = mix(bio_primary_color.rgb, bio_secondary_color.rgb, craters * 0.35);
-		vec3 forest_rgb = mix(vec3(0.10, 0.94, 0.56), vec3(0.24, 1.0, 0.80), veins);
+		vec3 forest_rgb = mix(forest_primary_color.rgb, forest_secondary_color.rgb, veins);
 		bio_rgb = mix(bio_rgb, forest_rgb, crystal_forest_active * 0.72);
 		vec3 surface_rgb = mix(rock_rgb, bio_rgb * (0.65 + 0.35 * shade), glow_mask);
 		surface_rgb += forest_rgb * crystal_forest_active * veins * visual_rest * 0.24;
 
 		float polar_band = smoothstep(0.30, 0.72, abs(n.y)) * (0.55 + 0.45 * sin(lon * 3.0 + n.y * 4.2));
-		vec3 aurora_rgb = mix(vec3(0.20, 0.95, 1.0), vec3(0.90, 0.28, 0.96), clamp(abs(n.y) * 1.15, 0.0, 1.0));
+		vec3 aurora_rgb = mix(aurora_primary_color.rgb, aurora_secondary_color.rgb, clamp(abs(n.y) * 1.15, 0.0, 1.0));
 		surface_rgb += aurora_rgb * polar_band * ion_aurora_active * mix(0.25, 0.62, visual_rest);
 
 		// Expanding mutation ring wave triggered during Beat 3.
@@ -112,7 +118,6 @@ void fragment() {
 
 		// Fresnel atmospheric rim.
 		float fresnel = pow(max(1.0 - clamp(n.z, 0.0, 1.0), 0.0001), 2.4);
-		vec3 rim_rgb = mix(atmo_color.rgb, vec3(0.86, 0.32, 0.96), ion_aurora_active * 0.42);
 		surface_rgb += rim_rgb * fresnel * mix(0.24, 0.72, visual_rest);
 
 		vec3 final_rgb = clamp(mix(halo_rgb, surface_rgb, body_mask), 0.0, 1.0);

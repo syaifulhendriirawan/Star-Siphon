@@ -8,7 +8,6 @@ signal perk_selected_requested(perk_id: String)
 
 const STACK_VERTICAL_WIDTH_THRESHOLD: float = 760.0
 
-@onready var _backdrop: PanelContainer = %BackdropPanel
 @onready var _header_label: Label = %HeaderLabel
 @onready var _cards_box: BoxContainer = %CardsBox
 
@@ -120,10 +119,6 @@ func get_select_button(index: int) -> Button:
 
 func get_header_text() -> String:
 	return _header_label.text if _header_label != null else ""
-
-
-func get_backdrop_panel() -> PanelContainer:
-	return _backdrop
 
 
 func _cache_card_nodes() -> void:

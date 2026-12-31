@@ -5,6 +5,7 @@ extends RefCounted
 ## Ready for save/load persistence without Node or SceneTree dependencies.
 
 const SAVE_SCHEMA_VERSION: int = 1
+const MAX_PENDING_PERK_DRAFTS: int = 10
 
 # --- Cycle State (reset on Blackout) ---
 var quota_index: int = 1
@@ -133,11 +134,11 @@ func set_perk_draft_seed(seed_value: int) -> void:
 	_perk_rng.seed = seed_value
 
 
-func prepare_perk_draft(force_refresh: bool = false) -> Array[String]:
+func prepare_perk_draft() -> Array[String]:
 	if pending_perk_drafts <= 0:
 		current_draft_options.clear()
 		return []
-	if not force_refresh and _has_valid_draft_options():
+	if _has_valid_draft_options():
 		return current_draft_options.duplicate()
 	current_draft_options = PerkCatalog.generate_draft_options(
 		active_perks,
@@ -383,8 +384,10 @@ func from_save_dict(data: Dictionary) -> bool:
 	_load_clamped_levels(cycle.get("base_upgrade_levels", {}), UpgradeCatalog.BASE_AETHER_IDS, base_upgrade_levels)
 
 	active_perks = _read_string_array(cycle.get("active_perks", []))
-	pending_perk_drafts = maxi(0, _read_int(cycle, "pending_perk_drafts", 0))
+	pending_perk_drafts = clampi(_read_int(cycle, "pending_perk_drafts", 0), 0, MAX_PENDING_PERK_DRAFTS)
 	current_draft_options = _read_string_array(cycle.get("current_draft_options", []))
+	if pending_perk_drafts == 0 or not _has_valid_draft_options():
+		current_draft_options.clear()
 	_read_perk_rng_state(cycle)
 	strikes_fired_count = maxi(0, _read_int(cycle, "strikes_fired_count", 0))
 	turbo_strike_unlocked = _read_bool(cycle, "turbo_strike_unlocked", strikes_fired_count >= UpgradeCatalog.TURBO_UNLOCK_STRIKE_COUNT)
@@ -500,19 +503,24 @@ func _has_valid_draft_options() -> bool:
 
 func _read_perk_rng_state(cycle: Dictionary) -> void:
 	if not cycle.has("perk_rng_state"):
+		_perk_rng.seed = PerkCatalog.DEFAULT_PERK_RNG_SEED
 		return
 	var raw_state: Variant = cycle.get("perk_rng_state", null)
 	if typeof(raw_state) == TYPE_STRING:
-		var text: String = str(raw_state)
+		var text: String = raw_state as String
 		if text.is_valid_int():
 			_perk_rng.state = text.to_int()
+			return
 	elif typeof(raw_state) == TYPE_INT:
 		_perk_rng.state = int(raw_state)
+		return
+	_perk_rng.seed = PerkCatalog.DEFAULT_PERK_RNG_SEED
 
 
 func _read_string_array(raw: Variant) -> Array[String]:
 	var result: Array[String] = []
 	if raw is Array:
 		for item: Variant in raw as Array:
-			result.append(str(item))
+			if typeof(item) == TYPE_STRING:
+				result.append(item as String)
 	return result

@@ -200,6 +200,8 @@ func reset_for_run(start_world_pos: Vector2) -> void:
 	_shield = max_shield
 	_invuln_timer = 0.0
 	_velocity = Vector2.ZERO
+	_magnet_pulse_phase = 0.0
+	queue_redraw()
 	global_position = _clamp_to_bounds(start_world_pos)
 	_pointer_target = global_position
 	if _rig_visual != null:
@@ -228,6 +230,7 @@ func set_paused(paused: bool) -> void:
 		_active_touch_index = -1
 		_desktop_boost_held = false
 		_mobile_boost_held = false
+		queue_redraw()
 
 
 func set_device_type(device_type: String) -> void:

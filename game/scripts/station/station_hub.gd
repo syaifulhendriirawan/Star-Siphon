@@ -35,6 +35,7 @@ const DEFAULT_STRIKE_ORIGIN_UV: Vector2 = Vector2(0.5, 0.36)
 @onready var _impact_flash: ColorRect = %ImpactFlash
 @onready var _station_root: Control = $StationRoot
 @onready var _top_margin: MarginContainer = %TopMargin
+@onready var _sub_top_bar: BoxContainer = %SubTopBar
 @onready var _bottom_margin: MarginContainer = %BottomMargin
 @onready var _aether_label: Label = %AetherLabel
 @onready var _legacy_label: Label = %LegacyLabel
@@ -156,7 +157,8 @@ func open_station(
 	turbo_enabled: bool,
 	restoration: float,
 	depletion: float,
-	strike_affordable: bool
+	strike_affordable: bool,
+	emergency_bonus: int = 0
 ) -> void:
 	_is_visible_state = true
 	visible = true
@@ -172,7 +174,7 @@ func open_station(
 		_presenter.set_paused(paused)
 		_presenter.set_active(true)
 	set_aether_energy(aether_energy)
-	set_last_run_receipt(result, aether_gained)
+	set_last_run_receipt(result, aether_gained, emergency_bonus)
 	set_progress_readout(restoration, depletion)
 	_update_charge_ui()
 	_update_strikes_ui()
@@ -362,12 +364,10 @@ func open_perk_draft(
 	_is_perk_draft = true
 	close_upgrade_panel(false)
 	_layout_orbital_rig()
-	if _perk_draft_overlay != null:
-		_perk_draft_overlay.configure_draft(options, pending_count, economy, _is_paused)
 	_sync_blackout_overlay()
 	_sync_controls()
-	if not _is_paused and _perk_draft_overlay != null:
-		_perk_draft_overlay.focus_first_button()
+	if _perk_draft_overlay != null:
+		_perk_draft_overlay.configure_draft(options, pending_count, economy, _is_paused)
 
 
 func close_perk_draft(restore_focus: bool = true) -> void:
@@ -423,19 +423,17 @@ func set_last_run_receipt(
 		_receipt_label.text = "READY | +0 Aether"
 		return
 	var reason_short: String = _format_end_reason_short(result.end_reason)
-	if result.end_reason == SiphonRunResult.EndReason.SHIELD_DEPLETED and emergency_bonus > 0:
-		_receipt_label.text = "%s | +%d -> +%d Aether (+%d)" % [
-			reason_short,
-			maxi(0, result.star_shards_collected),
-			maxi(0, aether_gained),
-			emergency_bonus,
-		]
-	else:
-		_receipt_label.text = "%s | +%d -> +%d Aether" % [
-			reason_short,
-			maxi(0, result.star_shards_collected),
-			maxi(0, aether_gained),
-		]
+	var warp_suffix: String = (
+		" (+%d warp)" % emergency_bonus
+		if result.end_reason == SiphonRunResult.EndReason.SHIELD_DEPLETED and emergency_bonus > 0
+		else ""
+	)
+	_receipt_label.text = "%s | +%d -> +%d Aether%s" % [
+		reason_short,
+		maxi(0, result.star_shards_collected),
+		maxi(0, aether_gained),
+		warp_suffix,
+	]
 
 
 func set_progress_readout(restoration: float, depletion: float) -> void:
@@ -539,6 +537,8 @@ func _layout_orbital_rig() -> void:
 	var pivot_size: Vector2 = _world_pivot.size
 	if pivot_size.x <= 0.0 or pivot_size.y <= 0.0:
 		return
+	if _sub_top_bar != null:
+		_sub_top_bar.vertical = pivot_size.x < 780.0
 	var top_end: float = maxf(_top_margin.position.y + _top_margin.size.y, _top_margin.get_combined_minimum_size().y)
 	var bot_height: float = maxf(_bottom_margin.size.y, _bottom_margin.get_combined_minimum_size().y)
 	var bot_start: float = minf(_bottom_margin.position.y, pivot_size.y - bot_height)
@@ -778,7 +778,7 @@ func _on_fire_button_mouse_exited() -> void:
 
 
 func _on_turbo_toggled(toggled_on: bool) -> void:
-	if not _turbo_unlocked or _is_paused or not _is_visible_state or _is_striking:
+	if not _turbo_unlocked or _is_paused or not _is_visible_state or _is_striking or _is_perk_draft:
 		if _turbo_toggle_button != null:
 			_turbo_toggle_button.set_pressed_no_signal(_turbo_enabled)
 		return
@@ -793,8 +793,6 @@ func _on_presenter_impact_applied(target_restoration: float, target_depletion: f
 
 func _on_presenter_strike_finished() -> void:
 	_is_striking = false
-	_sync_controls()
-	_focus_primary_button()
 	strike_sequence_finished.emit()
 
 
@@ -808,14 +806,14 @@ func _release_station_focus() -> void:
 
 
 func _on_launch_run_pressed() -> void:
-	if _is_paused or not _is_visible_state or _is_striking or _runs_remaining <= 0:
+	if _is_paused or not _is_visible_state or _is_striking or _is_perk_draft or _runs_remaining <= 0:
 		return
 	close_upgrade_panel(false)
 	launch_run_requested.emit()
 
 
 func _on_upgrades_button_pressed() -> void:
-	if _is_paused or not _is_visible_state or _is_striking:
+	if _is_paused or not _is_visible_state or _is_striking or _is_perk_draft:
 		return
 	if _upgrade_panel != null and _upgrade_panel.visible:
 		close_upgrade_panel(true)
