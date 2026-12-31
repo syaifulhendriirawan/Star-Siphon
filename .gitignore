@@ -1,0 +1,19 @@
+# Godot 4 generated caches and local credentials
+.godot/
+**/.godot/
+*.translation
+export_credentials.cfg
+override.cfg
+
+# Build outputs and temporary test logs
+build/
+**/build/
+*.log
+*.tmp
+
+# Local git worktrees (if placed inside repo)
+.worktrees/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
