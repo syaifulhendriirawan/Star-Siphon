@@ -9,6 +9,9 @@ signal strike_fire_requested()
 signal turbo_toggled(enabled: bool)
 signal strike_impact_applied(target_restoration: float, target_depletion: float)
 signal strike_sequence_finished()
+signal upgrade_purchase_requested(upgrade_id: String)
+signal extra_run_ad_requested()
+signal blackout_requested()
 
 const HOLD_CHARGE_NORMAL_SEC: float = 0.45
 const HOLD_CHARGE_TURBO_SEC: float = 0.20
@@ -33,9 +36,14 @@ const DEFAULT_STRIKE_ORIGIN_UV: Vector2 = Vector2(0.5, 0.36)
 @onready var _top_margin: MarginContainer = %TopMargin
 @onready var _bottom_margin: MarginContainer = %BottomMargin
 @onready var _aether_label: Label = %AetherLabel
+@onready var _legacy_label: Label = %LegacyLabel
+@onready var _quota_label: Label = %QuotaLabel
 @onready var _receipt_label: Label = %ReceiptLabel
 @onready var _progress_label: Label = %ProgressLabel
 @onready var _strikes_label: Label = %StrikesLabel
+@onready var _upgrades_button: Button = %UpgradesButton
+@onready var _upgrade_panel: UpgradePanel = %UpgradePanel
+@onready var _blackout_overlay: BlackoutOverlay = %BlackoutOverlay
 @onready var _turbo_toggle_button: Button = %TurboToggleButton
 @onready var _fire_beam_button: Button = %FireBeamButton
 @onready var _charge_progress_bar: ProgressBar = %ChargeProgressBar
@@ -49,6 +57,13 @@ var _strike_cost: int = 15
 var _strikes_fired: int = 0
 var _turbo_unlocked: bool = false
 var _turbo_enabled: bool = false
+var _quota_index: int = 1
+var _quota_paid: int = 0
+var _quota_target: int = 45
+var _runs_remaining: int = 3
+var _legacy_points: int = 0
+var _deadline_reached: bool = false
+var _offer_extra_run_ad: bool = false
 var _fire_button_down: bool = false
 var _fire_touch_indices: Dictionary[int, bool] = {}
 var _charge_progress: float = 0.0
@@ -59,10 +74,17 @@ func _ready() -> void:
 	var built: ScifiTheme.ThemeBundle = ScifiTheme.build_hud_theme()
 	_station_root.theme = built.theme
 	_launch_run_button.pressed.connect(_on_launch_run_pressed)
+	_upgrades_button.pressed.connect(_on_upgrades_button_pressed)
 	_turbo_toggle_button.toggled.connect(_on_turbo_toggled)
 	_fire_beam_button.button_down.connect(_on_fire_button_down)
 	_fire_beam_button.button_up.connect(_on_fire_button_up)
 	_fire_beam_button.mouse_exited.connect(_on_fire_button_mouse_exited)
+	if _upgrade_panel != null:
+		_upgrade_panel.upgrade_purchase_requested.connect(_on_upgrade_panel_purchase_requested)
+		_upgrade_panel.close_requested.connect(close_upgrade_panel)
+	if _blackout_overlay != null:
+		_blackout_overlay.extra_run_ad_requested.connect(_on_blackout_extra_run_ad_requested)
+		_blackout_overlay.blackout_requested.connect(_on_blackout_requested)
 	_station_root.resized.connect(_layout_orbital_rig)
 	_top_margin.resized.connect(_layout_orbital_rig)
 	_bottom_margin.resized.connect(_layout_orbital_rig)
@@ -172,6 +194,9 @@ func hide_station() -> void:
 	_is_striking = false
 	visible = false
 	_fired_this_hold = false
+	close_upgrade_panel()
+	if _blackout_overlay != null:
+		_blackout_overlay.visible = false
 	_reset_charge()
 	if _presenter != null:
 		_presenter.cancel_strike()
@@ -244,6 +269,7 @@ func play_orbital_strike(
 ) -> bool:
 	if _presenter == null:
 		return false
+	close_upgrade_panel()
 	_is_striking = true
 	_layout_orbital_rig()
 	_sync_controls()
@@ -268,6 +294,76 @@ func get_presenter() -> OrbitalStrikePresenter:
 func set_aether_energy(total: int) -> void:
 	if _aether_label != null:
 		_aether_label.text = "AETHER: %d" % maxi(0, total)
+
+
+func set_legacy_points(total: int) -> void:
+	_legacy_points = maxi(0, total)
+	if _legacy_label != null:
+		_legacy_label.text = "LEGACY: %d" % _legacy_points
+
+
+func set_quota_state(
+	quota_index: int,
+	quota_paid: int,
+	quota_target: int,
+	runs_remaining: int
+) -> void:
+	_quota_index = maxi(1, quota_index)
+	_quota_paid = maxi(0, quota_paid)
+	_quota_target = maxi(1, quota_target)
+	_runs_remaining = maxi(0, runs_remaining)
+	if _quota_label != null:
+		_quota_label.text = "Q%d: %d/%d | RUNS %d/%d" % [
+			_quota_index,
+			_quota_paid,
+			_quota_target,
+			_runs_remaining,
+			UpgradeCatalog.RUNS_PER_QUOTA,
+		]
+	_sync_blackout_overlay()
+	_sync_controls()
+
+
+func set_deadline_state(
+	deadline_reached: bool,
+	last_chance_strike_available: bool,
+	offer_extra_run_ad: bool
+) -> void:
+	_deadline_reached = deadline_reached
+	_offer_extra_run_ad = offer_extra_run_ad
+	if _blackout_overlay != null:
+		_blackout_overlay.configure_state(
+			deadline_reached,
+			_quota_paid,
+			_quota_target,
+			last_chance_strike_available,
+			offer_extra_run_ad,
+			_is_paused,
+			_is_striking
+		)
+	_sync_controls()
+
+
+func refresh_upgrade_panel(economy: EconomyState) -> void:
+	if _upgrade_panel != null:
+		_upgrade_panel.refresh_from_economy(economy)
+
+
+func open_upgrade_panel() -> void:
+	if _upgrade_panel == null or _is_paused or _is_striking or not _is_visible_state:
+		return
+	_upgrade_panel.visible = true
+	if _upgrades_button != null:
+		_upgrades_button.set_pressed_no_signal(true)
+	_layout_orbital_rig()
+	_upgrade_panel.set_interaction_state(_is_paused, _is_striking)
+
+
+func close_upgrade_panel() -> void:
+	if _upgrade_panel != null:
+		_upgrade_panel.visible = false
+	if _upgrades_button != null:
+		_upgrades_button.set_pressed_no_signal(false)
 
 
 func set_last_run_receipt(result: SiphonRunResult, aether_gained: int) -> void:
@@ -298,6 +394,7 @@ func set_strike_affordable(affordable: bool) -> void:
 	_strike_affordable = affordable
 	if not affordable:
 		_reset_charge()
+	_sync_blackout_overlay()
 	_sync_controls()
 
 
@@ -311,6 +408,34 @@ func get_aether_label() -> Label:
 
 func get_aether_text() -> String:
 	return _aether_label.text if _aether_label != null else ""
+
+
+func get_legacy_label() -> Label:
+	return _legacy_label
+
+
+func get_legacy_text() -> String:
+	return _legacy_label.text if _legacy_label != null else ""
+
+
+func get_quota_label() -> Label:
+	return _quota_label
+
+
+func get_quota_text() -> String:
+	return _quota_label.text if _quota_label != null else ""
+
+
+func get_upgrades_button() -> Button:
+	return _upgrades_button
+
+
+func get_upgrade_panel() -> UpgradePanel:
+	return _upgrade_panel
+
+
+func get_blackout_overlay() -> BlackoutOverlay:
+	return _blackout_overlay
 
 
 func get_receipt_label() -> Label:
@@ -365,6 +490,26 @@ func _layout_orbital_rig() -> void:
 	_planet_stage.anchor_bottom = 0.0
 	_planet_stage.position = Vector2(0.0, stage_top)
 	_planet_stage.size = Vector2(pivot_size.x, stage_height)
+
+	var band_top: float = top_end + ORBITAL_STAGE_TOP_GAP
+	var band_height: float = maxf(140.0, stage_bottom - band_top)
+	if _blackout_overlay != null:
+		_blackout_overlay.anchor_left = 0.0
+		_blackout_overlay.anchor_right = 0.0
+		_blackout_overlay.anchor_top = 0.0
+		_blackout_overlay.anchor_bottom = 0.0
+		_blackout_overlay.position = Vector2(0.0, band_top)
+		_blackout_overlay.size = Vector2(pivot_size.x, band_height)
+	if _upgrade_panel != null:
+		var panel_min: Vector2 = _upgrade_panel.get_combined_minimum_size()
+		var panel_h: float = maxf(_upgrade_panel.size.y, panel_min.y)
+		var panel_w: float = maxf(360.0, panel_min.x)
+		_upgrade_panel.anchor_left = 0.0
+		_upgrade_panel.anchor_right = 0.0
+		_upgrade_panel.anchor_top = 0.0
+		_upgrade_panel.anchor_bottom = 0.0
+		_upgrade_panel.position = Vector2(16.0, band_top + maxf(0.0, (band_height - panel_h) * 0.5))
+		_upgrade_panel.size = Vector2(panel_w, panel_h)
 
 	var side: float = minf(pivot_size.x, stage_height)
 	var expected_planet_rect := Rect2(
@@ -428,7 +573,13 @@ func _focus_primary_button() -> void:
 	var active: bool = _is_visible_state and not _is_paused and not _is_striking
 	if not active or not is_inside_tree():
 		return
-	var target_btn: Button = _fire_beam_button if _strike_affordable else _launch_run_button
+	var target_btn: Button = null
+	if _strike_affordable:
+		target_btn = _fire_beam_button
+	elif _runs_remaining > 0:
+		target_btn = _launch_run_button
+	elif _blackout_overlay != null and _blackout_overlay.visible:
+		target_btn = _blackout_overlay.get_blackout_button()
 	if target_btn != null and not target_btn.disabled:
 		target_btn.grab_focus()
 
@@ -443,6 +594,11 @@ func _sync_controls() -> void:
 	var active: bool = _is_visible_state and not _is_paused and not _is_striking
 	var fire_enabled: bool = active and _strike_affordable
 	var turbo_active: bool = active and _turbo_unlocked
+	var launch_enabled: bool = active and _runs_remaining > 0
+	if _upgrades_button != null:
+		_upgrades_button.disabled = not active
+		if not active:
+			_upgrades_button.release_focus()
 	if _turbo_toggle_button != null:
 		_turbo_toggle_button.disabled = not turbo_active
 		if _turbo_toggle_button.button_pressed != _turbo_enabled:
@@ -454,11 +610,29 @@ func _sync_controls() -> void:
 		if not fire_enabled:
 			_fire_beam_button.release_focus()
 	if _launch_run_button != null:
-		_launch_run_button.disabled = not active
-		if not active:
+		_launch_run_button.disabled = not launch_enabled
+		if not launch_enabled:
 			_launch_run_button.release_focus()
+	if _upgrade_panel != null:
+		_upgrade_panel.set_interaction_state(_is_paused, _is_striking)
+	if _blackout_overlay != null:
+		_blackout_overlay.set_interaction_state(_is_paused, _is_striking)
 	if not active:
 		_release_station_focus()
+
+
+func _sync_blackout_overlay() -> void:
+	if _blackout_overlay == null:
+		return
+	_blackout_overlay.configure_state(
+		_deadline_reached,
+		_quota_paid,
+		_quota_target,
+		_strike_affordable,
+		_offer_extra_run_ad,
+		_is_paused,
+		_is_striking
+	)
 
 
 func _can_charge_fire() -> bool:
@@ -550,9 +724,32 @@ func _release_station_focus() -> void:
 
 
 func _on_launch_run_pressed() -> void:
+	if _is_paused or not _is_visible_state or _is_striking or _runs_remaining <= 0:
+		return
+	close_upgrade_panel()
+	launch_run_requested.emit()
+
+
+func _on_upgrades_button_pressed() -> void:
 	if _is_paused or not _is_visible_state or _is_striking:
 		return
-	launch_run_requested.emit()
+	if _upgrade_panel != null and _upgrade_panel.visible:
+		close_upgrade_panel()
+	else:
+		open_upgrade_panel()
+
+
+func _on_upgrade_panel_purchase_requested(upgrade_id: String) -> void:
+	upgrade_purchase_requested.emit(upgrade_id)
+
+
+func _on_blackout_extra_run_ad_requested() -> void:
+	extra_run_ad_requested.emit()
+
+
+func _on_blackout_requested() -> void:
+	close_upgrade_panel()
+	blackout_requested.emit()
 
 
 func _format_end_reason_short(reason: SiphonRunResult.EndReason) -> String:

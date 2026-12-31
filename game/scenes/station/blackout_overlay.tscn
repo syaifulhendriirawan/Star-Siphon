@@ -1,0 +1,77 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/station/blackout_overlay.gd" id="1_overlay"]
+
+[node name="BlackoutOverlay" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("1_overlay")
+
+[node name="CardPanel" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(320, 0)
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -180.0
+offset_top = -88.0
+offset_right = 180.0
+offset_bottom = 88.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="CardVBox" type="VBoxContainer" parent="CardPanel"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="TitleLabel" type="Label" parent="CardPanel/CardVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "QUOTA UNPAID"
+horizontal_alignment = 1
+
+[node name="SummaryLabel" type="Label" parent="CardPanel/CardVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Paid 0 / 45 Aether"
+horizontal_alignment = 1
+
+[node name="KeepLabel" type="Label" parent="CardPanel/CardVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.88, 0.96, 1)
+theme_override_font_sizes/font_size = 15
+text = "Keep 100% Legacy & Biomes"
+horizontal_alignment = 1
+
+[node name="ActionsRow" type="HBoxContainer" parent="CardPanel/CardVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="ExtraRunAdButton" type="Button" parent="CardPanel/CardVBox/ActionsRow"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(148, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "+1 RUN (AD)"
+
+[node name="BlackoutButton" type="Button" parent="CardPanel/CardVBox/ActionsRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(140, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "BLACKOUT"
