@@ -33,6 +33,7 @@ var _services: PlatformServicesNode = null
 func _ready() -> void:
 	_services = _resolve_platform_services()
 	_connect_signals()
+	_sync_device_type()
 	call_deferred("_begin_initial_boot")
 
 
@@ -43,6 +44,7 @@ func _exit_tree() -> void:
 
 func start_siphon_run(duration_override: float = -1.0) -> void:
 	_notify_game_ready_once()
+	_sync_device_type()
 	_set_state(State.SIPHON_RUN)
 	_hud.show_active_run()
 	_arena.start_run(duration_override)
@@ -89,17 +91,30 @@ func _resolve_platform_services() -> PlatformServicesNode:
 func _begin_initial_boot() -> void:
 	if not is_inside_tree() or is_queued_for_deletion():
 		return
+	_sync_device_type()
 	_notify_game_ready_once()
 	if _state == State.TITLE:
 		start_siphon_run()
 
 
+func _sync_device_type() -> void:
+	var device_type: String = _services.get_device_type() if _services != null else "desktop"
+	if _hud != null:
+		_hud.set_device_type(device_type)
+	if _arena != null:
+		_arena.set_device_type(device_type)
+
+
 func _connect_signals() -> void:
 	_arena.star_shards_changed.connect(_on_arena_star_shards_changed)
 	_arena.time_remaining_changed.connect(_on_arena_time_remaining_changed)
+	_arena.siphon_heat_changed.connect(_on_arena_siphon_heat_changed)
+	_arena.shield_changed.connect(_on_arena_shield_changed)
 	_arena.run_finished.connect(_on_arena_run_finished)
 	_hud.warp_requested.connect(request_manual_warp)
 	_hud.restart_requested.connect(_on_restart_requested)
+	_hud.boost_held_changed.connect(_on_hud_boost_held_changed)
+	_hud.heat_vent_requested.connect(_on_hud_heat_vent_requested)
 	if _services != null and not _services.pause_changed.is_connected(_on_platform_pause_changed):
 		_services.pause_changed.connect(_on_platform_pause_changed)
 
@@ -141,6 +156,32 @@ func _on_arena_star_shards_changed(total: int) -> void:
 
 func _on_arena_time_remaining_changed(remaining: float, total: float) -> void:
 	_hud.set_time_remaining(remaining, total)
+
+
+func _on_arena_siphon_heat_changed(
+	current: float,
+	max_heat: float,
+	is_overheated: bool,
+	overheat_remaining: float
+) -> void:
+	_hud.set_siphon_heat(current, max_heat, is_overheated, overheat_remaining)
+
+
+func _on_arena_shield_changed(current: float, max_shield: float) -> void:
+	_hud.set_shield(current, max_shield)
+
+
+func _on_hud_boost_held_changed(held: bool) -> void:
+	if _state != State.SIPHON_RUN or _platform_paused:
+		_arena.set_mobile_boost_held(false)
+		return
+	_arena.set_mobile_boost_held(held)
+
+
+func _on_hud_heat_vent_requested() -> void:
+	if _state != State.SIPHON_RUN or _platform_paused:
+		return
+	_arena.request_heat_vent()
 
 
 func _on_arena_run_finished(result: SiphonRunResult) -> void:

@@ -6,10 +6,13 @@ extends Node2D
 
 signal time_remaining_changed(remaining: float, total: float)
 signal star_shards_changed(total: int)
+signal siphon_heat_changed(current: float, max_heat: float, is_overheated: bool, overheat_remaining: float)
+signal shield_changed(current: float, max_shield: float)
 signal run_finished(result: SiphonRunResult)
 
 const STAR_CRYSTAL_SCENE: PackedScene = preload("res://scenes/arena/star_crystal.tscn")
 const STAR_SHARD_PICKUP_SCENE: PackedScene = preload("res://scenes/arena/star_shard_pickup.tscn")
+const PULSAR_WAVE_SCENE: PackedScene = preload("res://scenes/arena/pulsar_wave.tscn")
 
 @export var run_duration: float = 35.0
 @export var arena_bounds: Rect2 = Rect2(-460.0, -210.0, 920.0, 470.0)
@@ -18,12 +21,17 @@ const STAR_SHARD_PICKUP_SCENE: PackedScene = preload("res://scenes/arena/star_sh
 @export var min_crystal_count: int = 6
 @export var max_crystal_count: int = 12
 @export var crystal_respawn_interval: float = 1.6
+@export var pulsar_first_delay: float = 6.5
+@export var pulsar_wave_interval: float = 7.5
 
 @onready var _backdrop: NebulaBackdrop = $NebulaBackdrop
 @onready var _bounds_outline: Line2D = $BoundsOutline
 @onready var _crystals_layer: Node2D = $CrystalsLayer
 @onready var _shards_layer: Node2D = $ShardsLayer
+@onready var _hazards_layer: Node2D = $HazardsLayer
+@onready var _effects_layer: Node2D = $EffectsLayer
 @onready var _mining_rig: MiningRig = $MiningRig
+@onready var _camera: ArenaCamera = $ArenaCamera
 
 var _rng := RandomNumberGenerator.new()
 var _is_running: bool = false
@@ -33,6 +41,7 @@ var _time_remaining: float = 35.0
 var _star_shards: int = 0
 var _crystals_shattered: int = 0
 var _respawn_timer: float = 0.0
+var _pulsar_spawn_timer: float = 6.5
 
 
 func _ready() -> void:
@@ -41,6 +50,16 @@ func _ready() -> void:
 	_update_bounds_outline()
 	if _mining_rig != null:
 		_mining_rig.configure_bounds(arena_bounds)
+		if not _mining_rig.heat_changed.is_connected(_on_rig_heat_changed):
+			_mining_rig.heat_changed.connect(_on_rig_heat_changed)
+		if not _mining_rig.heat_vented.is_connected(_on_rig_heat_vented):
+			_mining_rig.heat_vented.connect(_on_rig_heat_vented)
+		if not _mining_rig.shield_changed.is_connected(_on_rig_shield_changed):
+			_mining_rig.shield_changed.connect(_on_rig_shield_changed)
+		if not _mining_rig.shield_damaged.is_connected(_on_rig_shield_damaged):
+			_mining_rig.shield_damaged.connect(_on_rig_shield_damaged)
+		if not _mining_rig.shield_depleted.is_connected(_on_rig_shield_depleted):
+			_mining_rig.shield_depleted.connect(_on_rig_shield_depleted)
 
 
 func _physics_process(delta: float) -> void:
@@ -51,6 +70,9 @@ func _physics_process(delta: float) -> void:
 	_step_auto_fire_laser(delta)
 	_step_star_shards(delta)
 	_step_crystal_respawn(delta)
+	_step_pulsar_waves(delta)
+	if not _is_running:
+		return
 
 	_time_remaining = maxf(0.0, _time_remaining - delta)
 	time_remaining_changed.emit(_time_remaining, _active_duration)
@@ -64,11 +86,15 @@ func start_run(duration_override: float = -1.0) -> void:
 	_star_shards = 0
 	_crystals_shattered = 0
 	_respawn_timer = 0.0
+	_pulsar_spawn_timer = pulsar_first_delay
 	_is_running = true
 	_is_paused = false
 	_rng.seed = spawn_seed
 
 	_clear_run_entities()
+	if _camera != null:
+		_camera.reset_shake()
+		_camera.set_paused(false)
 
 	if _mining_rig != null:
 		_mining_rig.configure_bounds(arena_bounds)
@@ -96,6 +122,64 @@ func set_paused(paused: bool) -> void:
 		for child: Node in _crystals_layer.get_children():
 			if child is StarCrystal:
 				(child as StarCrystal).set_paused(paused)
+	if _hazards_layer != null:
+		for child: Node in _hazards_layer.get_children():
+			if child is PulsarWave:
+				(child as PulsarWave).set_paused(paused)
+	if _effects_layer != null:
+		for child: Node in _effects_layer.get_children():
+			if child is HeatVentRing:
+				(child as HeatVentRing).set_paused(paused)
+	if _camera != null:
+		_camera.set_paused(paused)
+
+
+func set_device_type(device_type: String) -> void:
+	if _mining_rig != null:
+		_mining_rig.set_device_type(device_type)
+
+
+func set_mobile_boost_held(held: bool) -> void:
+	if _mining_rig == null:
+		return
+	if not _is_running or _is_paused:
+		_mining_rig.set_mobile_boost_held(false)
+		return
+	_mining_rig.set_mobile_boost_held(held)
+
+
+func request_heat_vent() -> bool:
+	if not _is_running or _is_paused or _mining_rig == null:
+		return false
+	return _mining_rig.try_heat_vent()
+
+
+func spawn_pulsar_wave(
+	direction: PulsarWave.Direction,
+	lane_center: float,
+	telegraph_override: float = -1.0,
+	speed_override: float = -1.0,
+	damage_override: float = -1.0
+) -> PulsarWave:
+	if _hazards_layer == null:
+		return null
+	var wave := PULSAR_WAVE_SCENE.instantiate() as PulsarWave
+	wave.configure(arena_bounds, direction, lane_center, telegraph_override, speed_override, damage_override)
+	wave.set_paused(_is_paused or not _is_running)
+	_hazards_layer.add_child(wave)
+	return wave
+
+
+func get_active_pulsar_waves() -> Array[PulsarWave]:
+	var waves: Array[PulsarWave] = []
+	if _hazards_layer == null:
+		return waves
+	for child: Node in _hazards_layer.get_children():
+		if child is PulsarWave:
+			var wave := child as PulsarWave
+			if wave.get_phase() != PulsarWave.Phase.FINISHED and not wave.is_queued_for_deletion():
+				waves.append(wave)
+	return waves
 
 
 func is_running() -> bool:
@@ -152,6 +236,10 @@ func _finish_run(reason: SiphonRunResult.EndReason) -> void:
 	_is_running = false
 	if _mining_rig != null:
 		_mining_rig.set_active(false)
+	if _hazards_layer != null:
+		for child: Node in _hazards_layer.get_children():
+			if child is PulsarWave:
+				(child as PulsarWave).set_paused(true)
 	var elapsed: float = maxf(0.0, _active_duration - _time_remaining)
 	var result := SiphonRunResult.new(
 		_star_shards,
@@ -169,6 +257,12 @@ func _clear_run_entities() -> void:
 		child.queue_free()
 	for child: Node in _shards_layer.get_children():
 		child.queue_free()
+	if _hazards_layer != null:
+		for child: Node in _hazards_layer.get_children():
+			child.queue_free()
+	if _effects_layer != null:
+		for child: Node in _effects_layer.get_children():
+			child.queue_free()
 
 
 func _spawn_initial_crystals() -> void:
@@ -240,7 +334,7 @@ func _step_auto_fire_laser(delta: float) -> void:
 	if _mining_rig == null:
 		return
 	var rig_pos: Vector2 = _mining_rig.global_position
-	var max_range: float = _mining_rig.base_laser_range
+	var max_range: float = _mining_rig.get_effective_laser_range()
 	var nearest: StarCrystal = null
 	var nearest_dist: float = max_range
 
@@ -256,7 +350,7 @@ func _step_auto_fire_laser(delta: float) -> void:
 
 	if nearest != null:
 		_mining_rig.update_laser_beam(true, nearest.global_position)
-		nearest.apply_damage(_mining_rig.base_laser_dps * delta)
+		nearest.apply_damage(_mining_rig.get_effective_laser_dps() * delta)
 	else:
 		_mining_rig.update_laser_beam(false)
 
@@ -265,7 +359,7 @@ func _step_star_shards(delta: float) -> void:
 	if _mining_rig == null:
 		return
 	var rig_pos: Vector2 = _mining_rig.global_position
-	var magnet_radius: float = _mining_rig.base_magnet_radius
+	var magnet_radius: float = _mining_rig.get_effective_magnet_radius()
 	var pickup_radius: float = _mining_rig.pickup_radius
 	for child: Node in _shards_layer.get_children():
 		if child is StarShardPickup:
@@ -288,6 +382,81 @@ func _on_crystal_shattered(world_pos: Vector2, shard_count: int) -> void:
 
 func _on_shard_collected(amount: int) -> void:
 	add_star_shards(amount)
+
+
+func _on_rig_heat_vented(origin_world_pos: Vector2, vented_heat: float, radius: float, damage: float) -> void:
+	if not _is_running or _is_paused:
+		return
+	var targets: Array[StarCrystal] = []
+	for child: Node in _crystals_layer.get_children():
+		if child is StarCrystal:
+			var crystal := child as StarCrystal
+			if crystal.is_alive() and crystal.global_position.distance_to(origin_world_pos) <= radius:
+				targets.append(crystal)
+	for crystal: StarCrystal in targets:
+		if crystal.is_alive():
+			crystal.apply_damage(damage)
+
+	var max_heat: float = _mining_rig.get_max_siphon_heat() if _mining_rig != null else 100.0
+	var heat_ratio: float = clampf(vented_heat / maxf(1.0, max_heat), 0.0, 1.0)
+	if _effects_layer != null:
+		var ring := HeatVentRing.new()
+		ring.position = _effects_layer.to_local(origin_world_pos)
+		ring.configure(radius, heat_ratio)
+		ring.set_paused(_is_paused)
+		_effects_layer.add_child(ring)
+	if _camera != null:
+		_camera.add_trauma(lerpf(0.28, 0.55, heat_ratio))
+
+
+func _step_pulsar_waves(delta: float) -> void:
+	_pulsar_spawn_timer -= delta
+	if _pulsar_spawn_timer <= 0.0:
+		_pulsar_spawn_timer = maxf(0.1, pulsar_wave_interval)
+		_spawn_scheduled_pulsar_wave()
+
+	if _mining_rig == null or _hazards_layer == null:
+		return
+	var rig_pos: Vector2 = _mining_rig.global_position
+	var rig_radius: float = _mining_rig.rig_hit_radius
+	for child: Node in _hazards_layer.get_children():
+		if not _is_running:
+			break
+		if child is PulsarWave:
+			var wave := child as PulsarWave
+			if wave.is_hitting_point(rig_pos, rig_radius):
+				if _mining_rig.take_shield_damage(wave.wave_damage):
+					wave.mark_rig_hit()
+
+
+func _spawn_scheduled_pulsar_wave() -> void:
+	var dir_index: int = _rng.randi_range(0, 3)
+	var direction: PulsarWave.Direction = dir_index as PulsarWave.Direction
+	var rig_pos: Vector2 = _mining_rig.global_position if _mining_rig != null else arena_bounds.get_center()
+	var lane_center: float
+	if direction == PulsarWave.Direction.LEFT_TO_RIGHT or direction == PulsarWave.Direction.RIGHT_TO_LEFT:
+		lane_center = rig_pos.y + _rng.randf_range(-42.0, 42.0)
+	else:
+		lane_center = rig_pos.x + _rng.randf_range(-64.0, 64.0)
+	spawn_pulsar_wave(direction, lane_center)
+
+
+func _on_rig_heat_changed(current: float, max_heat: float, is_overheated: bool, overheat_remaining: float) -> void:
+	siphon_heat_changed.emit(current, max_heat, is_overheated, overheat_remaining)
+
+
+func _on_rig_shield_changed(current: float, max_shield: float) -> void:
+	shield_changed.emit(current, max_shield)
+
+
+func _on_rig_shield_damaged(_amount: float, remaining: float) -> void:
+	if _camera != null:
+		_camera.add_trauma(0.60 if remaining <= 0.0 else 0.45)
+
+
+func _on_rig_shield_depleted() -> void:
+	if _is_running:
+		_finish_run(SiphonRunResult.EndReason.SHIELD_DEPLETED)
 
 
 func _update_parallax() -> void:
