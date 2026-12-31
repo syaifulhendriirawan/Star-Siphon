@@ -76,15 +76,39 @@ func _run_all(user_args: PackedStringArray) -> void:
 		"test_autofire_shatters_crystal_collects_shards_and_updates_hud",
 		"test_timer_expiry_preserves_harvested_star_shards",
 		"test_hud_timer_warning_uses_theme_without_idle_override",
+		"test_hud_shield_and_heat_gauges_update_and_clear_idle_overrides",
+		"test_hud_compact_labels_use_shared_theme_variation",
 		"test_responsive_hud_layout_16_9_and_1_1",
 		"test_no_dead_connections_and_architecture_boundaries",
+		"test_boost_overdrive_multipliers_and_siphon_heat_cycle",
+		"test_boost_extends_laser_range_and_shard_magnet_behaviorally",
+		"test_overheat_weakens_laser_for_2_5s_without_losing_shards",
+		"test_heat_vent_remapped_scaling_and_can_vent_threshold",
+		"test_heat_vent_shockwave_damages_crystals_and_shakes_camera",
+		"test_heat_vent_space_focus_safety_and_overheat_block",
+		"test_arena_camera_realtime_decay_at_zero_time_scale_and_exit_reset",
+		"test_pulsar_wave_telegraph_pause_and_single_hit_shield_damage",
+		"test_pulsar_wave_dodge_and_shield_depletion_auto_warp",
+		"test_pulsar_wave_stays_frozen_behind_summary_after_pause_resume",
+		"test_concurrent_pulsar_waves_isolate_hitbox_shape_and_phase_gating",
+		"test_pulsar_wave_final_tick_high_speed_sweep_hits_rig",
+		"test_adaptive_device_hud_visibility_desktop_vs_mobile",
+		"test_mobile_multitouch_steer_boost_and_vent_controls",
+		"test_mobile_single_finger_boost_and_vent_button_safety",
+		"test_emulated_mouse_motion_does_not_steer_rig",
+		"test_hud_clears_consumed_touch_indices_across_transitions",
 	]
 	var executed_count: int = 0
 	for test_name: String in tests:
 		if not filter_text.is_empty() and not test_name.contains(filter_text):
 			continue
 		executed_count += 1
-		if await call(test_name) != true:
+		var finished_ok: bool = (await call(test_name)) == true
+		if not is_equal_approx(Engine.time_scale, 1.0):
+			Engine.time_scale = 1.0
+			failed += 1
+			push_error("FAIL %s: leaked non-1.0 Engine.time_scale" % test_name)
+		if not finished_ok:
 			failed += 1
 			push_error("FAIL %s: did not finish cleanly (runtime error or returned false)" % test_name)
 	if executed_count == 0:
@@ -556,14 +580,8 @@ func test_session_pause_blocks_restart_and_restores_focus() -> bool:
 	assert_true(restart_btn.disabled, "paused_summary_disables_restart_button")
 	assert_true(root.gui_get_focus_owner() != restart_btn, "paused_summary_releases_restart_focus")
 
-	var enter_event := InputEventKey.new()
-	enter_event.keycode = KEY_ENTER
-	enter_event.pressed = true
-	root.push_input(enter_event)
-	var space_event := InputEventKey.new()
-	space_event.keycode = KEY_SPACE
-	space_event.pressed = true
-	root.push_input(space_event)
+	root.push_input(_make_key(KEY_ENTER, true))
+	root.push_input(_make_key(KEY_SPACE, true))
 	await process_frame
 	assert_eq(session.get_state(), GameSession.State.RUN_SUMMARY, "enter_or_space_cannot_restart_while_paused")
 
@@ -633,53 +651,31 @@ func test_mining_rig_inertia_follow_and_arena_clamping() -> bool:
 
 func test_mining_rig_mouse_touch_and_pause_input() -> bool:
 	var fake := FakePlatformBridge.new()
-	var services: PlatformServicesNode = _get_platform_services()
-	if services != null:
-		services.set_bridge(fake)
-
-	var vp := SubViewport.new()
-	vp.size = Vector2i(1280, 720)
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	root.add_child(vp)
-
-	var packed := load("res://scenes/main.tscn") as PackedScene
-	var session := packed.instantiate() as GameSession
-	vp.add_child(session)
-	await process_frame
-	await process_frame
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "rig_input_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
 
 	var arena: SiphonRunArena = session.get_arena()
 	var rig: MiningRig = arena.get_mining_rig()
 	assert_not_null(rig, "rig_input_requires_mining_rig")
 	if rig == null:
-		vp.queue_free()
-		await process_frame
-		if services != null:
-			services.reset_to_default()
+		await _unmount_viewport_session(vp)
 		return true
 
 	# A3: Real InputEventMouseMotion through _unhandled_input() steers the rig smoothly.
 	var initial_pos: Vector2 = rig.global_position
-	var mouse_left := InputEventMouseMotion.new()
-	mouse_left.position = Vector2(260.0, 360.0)
-	vp.push_input(mouse_left)
+	vp.push_input(_make_mouse_motion(Vector2(260.0, 360.0)))
 	for _i: int in range(20):
 		await physics_frame
 	assert_lt(rig.global_position.x, initial_pos.x - 20.0, "rig_follows_mouse_motion_leftward")
 
 	# Single-finger touch + drag steers rig rightward.
 	var pos_before_touch: Vector2 = rig.global_position
-	var touch_down := InputEventScreenTouch.new()
-	touch_down.index = 0
-	touch_down.pressed = true
-	touch_down.position = Vector2(960.0, 420.0)
-	vp.push_input(touch_down)
-
-	var touch_drag := InputEventScreenDrag.new()
-	touch_drag.index = 0
-	touch_drag.position = Vector2(980.0, 430.0)
-	vp.push_input(touch_drag)
-
+	vp.push_input(_make_touch(0, true, Vector2(960.0, 420.0)))
+	vp.push_input(_make_drag(0, Vector2(980.0, 430.0)))
 	for _i: int in range(20):
 		await physics_frame
 	assert_gt(rig.global_position.x, pos_before_touch.x + 20.0, "rig_follows_touch_drag_rightward")
@@ -690,12 +686,7 @@ func test_mining_rig_mouse_touch_and_pause_input() -> bool:
 	await process_frame
 	var paused_pos: Vector2 = rig.global_position
 
-	var touch_up_while_paused := InputEventScreenTouch.new()
-	touch_up_while_paused.index = 0
-	touch_up_while_paused.pressed = false
-	touch_up_while_paused.position = Vector2(980.0, 430.0)
-	vp.push_input(touch_up_while_paused)
-
+	vp.push_input(_make_touch(0, false, Vector2(980.0, 430.0)))
 	rig.set_pointer_target(Vector2(-300.0, -150.0))
 	for _i: int in range(15):
 		await physics_frame
@@ -709,9 +700,7 @@ func test_mining_rig_mouse_touch_and_pause_input() -> bool:
 		await physics_frame
 	var pos_after_resume: Vector2 = rig.global_position
 
-	var mouse_recover := InputEventMouseMotion.new()
-	mouse_recover.position = Vector2(220.0, 360.0)
-	vp.push_input(mouse_recover)
+	vp.push_input(_make_mouse_motion(Vector2(220.0, 360.0)))
 	for _i: int in range(25):
 		await physics_frame
 	assert_lt(
@@ -720,29 +709,18 @@ func test_mining_rig_mouse_touch_and_pause_input() -> bool:
 		"mouse_steering_recovers_after_touch_released_during_pause"
 	)
 
-	vp.queue_free()
-	await process_frame
-	if services != null:
-		services.reset_to_default()
+	await _unmount_viewport_session(vp)
 	return true
 
 
 func test_touch_over_hud_buttons_does_not_steer_rig() -> bool:
 	var fake := FakePlatformBridge.new()
-	var services: PlatformServicesNode = _get_platform_services()
-	if services != null:
-		services.set_bridge(fake)
-
-	var vp := SubViewport.new()
-	vp.size = Vector2i(1280, 720)
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	root.add_child(vp)
-
-	var packed := load("res://scenes/main.tscn") as PackedScene
-	var session := packed.instantiate() as GameSession
-	vp.add_child(session)
-	await process_frame
-	await process_frame
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "hud_touch_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
 
 	var arena: SiphonRunArena = session.get_arena()
 	var hud: SiphonRunHud = session.get_hud()
@@ -751,23 +729,11 @@ func test_touch_over_hud_buttons_does_not_steer_rig() -> bool:
 	var start_pos: Vector2 = rig.global_position
 	var warp_center: Vector2 = warp_btn.get_global_rect().get_center()
 
-	# C4: Touching WarpButton (including emulated mouse motion from touch and slight
+	# Touching WarpButton (including emulated mouse motion from touch and slight
 	# finger slide to cancel tap) must not leak through to MiningRig steering.
-	var touch_on_warp := InputEventScreenTouch.new()
-	touch_on_warp.index = 0
-	touch_on_warp.pressed = true
-	touch_on_warp.position = warp_center
-	vp.push_input(touch_on_warp)
-
-	var emulated_mouse_on_warp := InputEventMouseMotion.new()
-	emulated_mouse_on_warp.position = warp_center
-	vp.push_input(emulated_mouse_on_warp)
-
-	var drag_off_warp := InputEventScreenDrag.new()
-	drag_off_warp.index = 0
-	drag_off_warp.position = warp_center + Vector2(0.0, 70.0)
-	vp.push_input(drag_off_warp)
-
+	vp.push_input(_make_touch(0, true, warp_center))
+	vp.push_input(_make_mouse_motion(warp_center, InputEvent.DEVICE_ID_EMULATION))
+	vp.push_input(_make_drag(0, warp_center + Vector2(0.0, 70.0)))
 	for _i: int in range(20):
 		await physics_frame
 	assert_lt(
@@ -776,49 +742,26 @@ func test_touch_over_hud_buttons_does_not_steer_rig() -> bool:
 		"touch_over_warp_button_does_not_steer_rig"
 	)
 
-	var release_off_warp := InputEventScreenTouch.new()
-	release_off_warp.index = 0
-	release_off_warp.pressed = false
-	release_off_warp.position = warp_center + Vector2(0.0, 70.0)
-	vp.push_input(release_off_warp)
+	vp.push_input(_make_touch(0, false, warp_center + Vector2(0.0, 70.0)))
 	await process_frame
 	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "cancelled_warp_tap_keeps_run_active")
 
 	# Touching open arena afterwards still steers the rig normally.
-	var arena_touch := InputEventScreenTouch.new()
-	arena_touch.index = 0
-	arena_touch.pressed = true
-	arena_touch.position = Vector2(300.0, 420.0)
-	vp.push_input(arena_touch)
+	vp.push_input(_make_touch(0, true, Vector2(300.0, 420.0)))
 	for _i: int in range(20):
 		await physics_frame
 	assert_lt(rig.global_position.x, start_pos.x - 20.0, "arena_touch_still_steers_after_hud_touch")
 
-	var arena_release := InputEventScreenTouch.new()
-	arena_release.index = 0
-	arena_release.pressed = false
-	arena_release.position = Vector2(300.0, 420.0)
-	vp.push_input(arena_release)
+	vp.push_input(_make_touch(0, false, Vector2(300.0, 420.0)))
 	await process_frame
 
 	# Clean tap directly on WarpButton still triggers Manual Warp.
-	var tap_down := InputEventScreenTouch.new()
-	tap_down.index = 0
-	tap_down.pressed = true
-	tap_down.position = warp_center
-	vp.push_input(tap_down)
-	var tap_up := InputEventScreenTouch.new()
-	tap_up.index = 0
-	tap_up.pressed = false
-	tap_up.position = warp_center
-	vp.push_input(tap_up)
+	vp.push_input(_make_touch(0, true, warp_center))
+	vp.push_input(_make_touch(0, false, warp_center))
 	await process_frame
 	assert_eq(session.get_state(), GameSession.State.RUN_SUMMARY, "direct_touch_tap_on_warp_still_warps")
 
-	vp.queue_free()
-	await process_frame
-	if services != null:
-		services.reset_to_default()
+	await _unmount_viewport_session(vp)
 	return true
 
 
@@ -839,14 +782,10 @@ func test_star_crystal_hp_bar_stays_upright_and_freezes_on_pause() -> bool:
 
 	# Pick a live crystal comfortably outside laser range.
 	var target_crystal: StarCrystal = null
-	var crystals_layer: Node = arena.get_node_or_null("CrystalsLayer")
-	if crystals_layer != null:
-		for child: Node in crystals_layer.get_children():
-			if child is StarCrystal:
-				var candidate := child as StarCrystal
-				if candidate.is_alive() and candidate.global_position.distance_to(rig.global_position) > rig.base_laser_range + 40.0:
-					target_crystal = candidate
-					break
+	for candidate: StarCrystal in arena.get_live_crystals():
+		if candidate.global_position.distance_to(rig.global_position) > rig.base_laser_range + 40.0:
+			target_crystal = candidate
+			break
 
 	assert_not_null(target_crystal, "crystal_pause_found_distant_crystal")
 	if target_crystal == null:
@@ -932,7 +871,7 @@ func test_autofire_shatters_crystal_collects_shards_and_updates_hud() -> bool:
 	if result != null:
 		assert_eq(result.end_reason, SiphonRunResult.EndReason.MANUAL_WARP, "warp_result_reason")
 		assert_eq(result.star_shards_collected, harvested, "warp_preserves_all_star_shards")
-	assert_true(hud.get_summary_overlay().visible, "warp_shows_summary_overlay")
+	assert_true(hud.is_summary_visible(), "warp_shows_summary_overlay")
 
 	await _unmount_main_session(session)
 	return true
@@ -1008,6 +947,70 @@ func test_hud_timer_warning_uses_theme_without_idle_override() -> bool:
 	return true
 
 
+func test_hud_shield_and_heat_gauges_update_and_clear_idle_overrides() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "gauges_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var hud: SiphonRunHud = session.get_hud()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+
+	# Idle state uses central Theme with zero overrides.
+	assert_eq(hud.get_shield_text(), "SHIELD 100%", "hud_shield_starts_at_100")
+	assert_eq(hud.get_shield_bar_value(), 100.0, "hud_shield_bar_starts_at_100")
+	assert_false(hud.has_any_shield_override(), "shield_idle_uses_theme_without_overrides")
+
+	assert_eq(hud.get_heat_text(), "HEAT 0%", "hud_heat_starts_at_0")
+	assert_eq(hud.get_heat_bar_value(), 0.0, "hud_heat_bar_starts_at_0")
+	assert_false(hud.has_any_heat_override(), "heat_idle_uses_theme_without_overrides")
+
+	# Low shield triggers warning overrides; full shield restores central Theme.
+	rig.take_shield_damage(70.0)
+	await process_frame
+	assert_eq(hud.get_shield_text(), "SHIELD 30%", "hud_shield_updates_from_rig_damage")
+	assert_eq(hud.get_shield_bar_value(), 30.0, "hud_shield_bar_updates_from_rig_damage")
+	assert_true(hud.is_shield_warning_styled(), "low_shield_applies_warning_overrides")
+
+	# Build heat past Vent Ready threshold -> verify compact numeric VENT XX% label & overrides.
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, Vector2(640.0, 360.0)))
+	var ready_frames: int = 0
+	while rig.get_siphon_heat() < 30.0 and ready_frames < 120:
+		await physics_frame
+		ready_frames += 1
+	var vent_text: String = hud.get_heat_text()
+	assert_true(vent_text.begins_with("VENT ") and vent_text.ends_with("%"), "hud_heat_displays_compact_vent_percent")
+	assert_gt(hud.get_heat_bar_value(), 25.0, "hud_heat_bar_tracks_rising_heat")
+	assert_true(hud.is_heat_alert_styled(), "vent_ready_applies_alert_overrides")
+
+	# Push to Overheat -> verify OVERHEAT countdown label & overrides.
+	var oh_frames: int = 0
+	while not rig.is_overheated() and oh_frames < 220:
+		await physics_frame
+		oh_frames += 1
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, Vector2(640.0, 360.0)))
+	await process_frame
+	assert_true(hud.get_heat_text().begins_with("OVERHEAT "), "hud_heat_displays_overheat_countdown")
+	assert_true(hud.is_heat_alert_styled(), "overheat_applies_alert_overrides")
+
+	# Restarting run resets Shield & Heat to idle and removes all temporary overrides.
+	session.start_siphon_run()
+	await process_frame
+	assert_eq(hud.get_shield_text(), "SHIELD 100%", "restart_resets_shield_label")
+	assert_false(hud.has_any_shield_override(), "restart_clears_shield_overrides")
+	assert_eq(hud.get_heat_text(), "HEAT 0%", "restart_resets_heat_label")
+	assert_false(hud.has_any_heat_override(), "restart_clears_heat_overrides")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
 func _check_visible_controls_in_rect(hud_root: Control, screen: Rect2, label_prefix: String) -> bool:
 	var all_inside: bool = true
 	for node: Node in hud_root.find_children("*", "Control", true, false):
@@ -1025,103 +1028,155 @@ func _check_visible_controls_in_rect(hud_root: Control, screen: Rect2, label_pre
 	return all_inside
 
 
+func _text_has_emoji(text: String) -> bool:
+	for i: int in range(text.length()):
+		var cp: int = text.unicode_at(i)
+		if cp >= 0x1F300 or (cp >= 0x2600 and cp <= 0x27BF):
+			return true
+	return false
+
+
 func test_responsive_hud_layout_16_9_and_1_1() -> bool:
-	# Expanded virtual viewport sizes for 16:9, 1:1 square, ultrawide, and small 16:9 iframe.
+	# Expanded virtual viewport sizes for 16:9, 1:1 square, ultrawide, and small 16:9 iframe,
+	# tested across BOTH desktop and mobile PlatformServices device modes.
 	var sizes: Array[Vector2i] = [
 		Vector2i(1280, 720),
 		Vector2i(1280, 1280),
 		Vector2i(1707, 720),
 		Vector2i(800, 450),
 	]
+	var device_modes: Array[String] = ["desktop", "mobile"]
 	var main_packed := load("res://scenes/main.tscn") as PackedScene
 	assert_not_null(main_packed, "layout_main_scene_loads")
 	if main_packed == null:
 		return true
 
-	var services: PlatformServicesNode = _get_platform_services()
-	for vp_size: Vector2i in sizes:
-		var tag := "%dx%d" % [vp_size.x, vp_size.y]
-		var fake := FakePlatformBridge.new()
-		if services != null:
-			services.set_bridge(fake)
+	for device_mode: String in device_modes:
+		for vp_size: Vector2i in sizes:
+			var tag := "%s_%dx%d" % [device_mode, vp_size.x, vp_size.y]
+			var fake := FakePlatformBridge.new()
+			fake.device_type = device_mode
+			var vp: SubViewport = await _mount_viewport_session(fake, vp_size)
+			var session := vp.get_child(0) as GameSession
+			assert_not_null(session, "layout_session_instantiates_%s" % tag)
+			if session == null:
+				await _unmount_viewport_session(vp)
+				continue
 
-		var vp := SubViewport.new()
-		vp.size = vp_size
-		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-		root.add_child(vp)
+			var hud: SiphonRunHud = session.get_hud()
+			var hud_root: Control = hud.get_hud_root()
+			assert_eq(hud_root.mouse_filter, Control.MOUSE_FILTER_IGNORE, "hud_root_ignores_mouse_%s" % tag)
+			assert_not_null(hud_root.theme, "hud_root_has_central_theme_%s" % tag)
+			if hud_root.theme != null:
+				assert_ge(float(hud_root.theme.default_font_size), 20.0, "hud_base_font_readable_%s" % tag)
 
-		var session := main_packed.instantiate() as GameSession
-		vp.add_child(session)
-		await process_frame
-		await process_frame
+			# Exercise longest compact heat labels (VENT 99% & OVERHEAT 2.5s) to prove zero overflow/overlap.
+			hud.set_siphon_heat(99.0, 100.0, false, 0.0, true)
+			await process_frame
+			var screen := Rect2(Vector2.ZERO, Vector2(vp_size)).grow(0.5)
+			assert_true(
+				_check_visible_controls_in_rect(hud_root, screen, "vent_ready_offscreen_%s" % tag),
+				"vent_ready_hud_controls_within_viewport_%s" % tag
+			)
+			hud.set_siphon_heat(100.0, 100.0, true, 2.5, false)
+			await process_frame
+			assert_true(
+				_check_visible_controls_in_rect(hud_root, screen, "overheat_offscreen_%s" % tag),
+				"overheat_hud_controls_within_viewport_%s" % tag
+			)
+			hud.set_siphon_heat(0.0, 100.0, false, 0.0, false)
+			await process_frame
 
-		var hud: SiphonRunHud = session.get_hud()
-		var hud_root: Control = hud.get_hud_root()
-		assert_eq(hud_root.mouse_filter, Control.MOUSE_FILTER_IGNORE, "hud_root_ignores_mouse_%s" % tag)
-		assert_not_null(hud_root.theme, "hud_root_has_central_theme_%s" % tag)
-		if hud_root.theme != null:
-			assert_ge(float(hud_root.theme.default_font_size), 20.0, "hud_base_font_readable_%s" % tag)
+			assert_true(
+				_check_visible_controls_in_rect(hud_root, screen, "active_offscreen_%s" % tag),
+				"active_hud_controls_within_viewport_%s" % tag
+			)
 
-		var screen := Rect2(Vector2.ZERO, Vector2(vp_size)).grow(0.5)
-		assert_true(
-			_check_visible_controls_in_rect(hud_root, screen, "active_offscreen_%s" % tag),
-			"active_hud_controls_within_viewport_%s" % tag
-		)
+			var shards_rect: Rect2 = hud.get_shards_label().get_global_rect()
+			var timer_rect: Rect2 = hud.get_timer_label().get_global_rect()
+			var warp_rect: Rect2 = hud.get_warp_button().get_global_rect()
+			var status_rect: Rect2 = hud.get_status_panel().get_global_rect()
+			assert_false(shards_rect.intersects(timer_rect), "shards_timer_no_overlap_%s" % tag)
+			assert_false(timer_rect.intersects(warp_rect), "timer_warp_no_overlap_%s" % tag)
+			assert_false(shards_rect.intersects(warp_rect), "shards_warp_no_overlap_%s" % tag)
+			assert_false(status_rect.intersects(shards_rect), "status_top_no_overlap_%s" % tag)
 
-		var shards_rect: Rect2 = hud.get_shards_label().get_global_rect()
-		var timer_rect: Rect2 = hud.get_timer_label().get_global_rect()
-		var warp_rect: Rect2 = hud.get_warp_button().get_global_rect()
-		assert_false(shards_rect.intersects(timer_rect), "shards_timer_no_overlap_%s" % tag)
-		assert_false(timer_rect.intersects(warp_rect), "timer_warp_no_overlap_%s" % tag)
-		assert_false(shards_rect.intersects(warp_rect), "shards_warp_no_overlap_%s" % tag)
+			if device_mode == "desktop":
+				assert_true(hud.is_desktop_hint_visible(), "desktop_hint_visible_%s" % tag)
+				assert_false(hud.is_mobile_controls_visible(), "mobile_box_hidden_%s" % tag)
+				var hint_rect: Rect2 = hud.get_desktop_hint_panel().get_global_rect()
+				assert_false(status_rect.intersects(hint_rect), "status_hint_no_overlap_%s" % tag)
+				assert_false(hint_rect.intersects(warp_rect), "hint_warp_no_overlap_%s" % tag)
+			else:
+				assert_false(hud.is_desktop_hint_visible(), "desktop_hint_hidden_%s" % tag)
+				assert_true(hud.is_mobile_controls_visible(), "mobile_box_visible_%s" % tag)
+				var vent_rect: Rect2 = hud.get_vent_button().get_global_rect()
+				var boost_rect: Rect2 = hud.get_boost_button().get_global_rect()
+				assert_false(status_rect.intersects(vent_rect), "status_vent_no_overlap_%s" % tag)
+				assert_false(status_rect.intersects(boost_rect), "status_boost_no_overlap_%s" % tag)
+				assert_false(vent_rect.intersects(boost_rect), "vent_boost_no_overlap_%s" % tag)
+				assert_false(boost_rect.intersects(warp_rect), "boost_warp_no_overlap_%s" % tag)
 
-		# Verify PauseOverlay fits cleanly during an active Siphon Run.
-		fake.simulate_pause(true)
-		await process_frame
-		await process_frame
-		assert_true(
-			_check_visible_controls_in_rect(hud_root, screen, "pause_active_offscreen_%s" % tag),
-			"pause_overlay_within_viewport_%s" % tag
-		)
-		fake.simulate_pause(false)
-		await process_frame
+			# Zero emoji and zero Esc prompt across all visible HUD labels/buttons.
+			var bad_text_count: int = 0
+			for node: Node in hud_root.find_children("*", "Control", true, false):
+				var ctrl := node as Control
+				if ctrl == null or not ctrl.is_visible_in_tree():
+					continue
+				var txt: String = ""
+				if ctrl is Label:
+					txt = (ctrl as Label).text
+				elif ctrl is Button:
+					txt = (ctrl as Button).text
+				if not txt.is_empty():
+					if _text_has_emoji(txt) or txt.to_lower().contains("esc"):
+						bad_text_count += 1
+			assert_eq(bad_text_count, 0, "hud_has_zero_emoji_or_esc_%s" % tag)
 
-		# Verify Run Summary overlay fits cleanly and focuses RestartButton without Esc.
-		session.request_manual_warp()
-		await process_frame
-		await process_frame
+			# Verify PauseOverlay fits cleanly during an active Siphon Run.
+			fake.simulate_pause(true)
+			await process_frame
+			await process_frame
+			assert_true(
+				_check_visible_controls_in_rect(hud_root, screen, "pause_active_offscreen_%s" % tag),
+				"pause_overlay_within_viewport_%s" % tag
+			)
+			fake.simulate_pause(false)
+			await process_frame
 
-		assert_true(
-			_check_visible_controls_in_rect(hud_root, screen, "summary_offscreen_%s" % tag),
-			"summary_overlay_within_viewport_%s" % tag
-		)
-		assert_eq(vp.gui_get_focus_owner(), hud.get_restart_button(), "summary_focuses_restart_button_%s" % tag)
+			# Verify Run Summary overlay fits cleanly and focuses RestartButton without Esc.
+			session.request_manual_warp()
+			await process_frame
+			await process_frame
 
-		# Verify PauseOverlay over SummaryOverlay fits, drops focus, and restores focus on resume.
-		fake.simulate_pause(true)
-		await process_frame
-		await process_frame
-		assert_true(
-			_check_visible_controls_in_rect(hud_root, screen, "pause_summary_offscreen_%s" % tag),
-			"pause_over_summary_within_viewport_%s" % tag
-		)
-		assert_true(
-			vp.gui_get_focus_owner() != hud.get_restart_button(),
-			"pause_over_summary_releases_restart_focus_%s" % tag
-		)
-		fake.simulate_pause(false)
-		await process_frame
-		assert_eq(
-			vp.gui_get_focus_owner(),
-			hud.get_restart_button(),
-			"resume_summary_restores_restart_focus_%s" % tag
-		)
+			assert_true(
+				_check_visible_controls_in_rect(hud_root, screen, "summary_offscreen_%s" % tag),
+				"summary_overlay_within_viewport_%s" % tag
+			)
+			assert_eq(vp.gui_get_focus_owner(), hud.get_restart_button(), "summary_focuses_restart_button_%s" % tag)
 
-		vp.queue_free()
-		await process_frame
+			# Verify PauseOverlay over SummaryOverlay fits, drops focus, and restores focus on resume.
+			fake.simulate_pause(true)
+			await process_frame
+			await process_frame
+			assert_true(
+				_check_visible_controls_in_rect(hud_root, screen, "pause_summary_offscreen_%s" % tag),
+				"pause_over_summary_within_viewport_%s" % tag
+			)
+			assert_true(
+				vp.gui_get_focus_owner() != hud.get_restart_button(),
+				"pause_over_summary_releases_restart_focus_%s" % tag
+			)
+			fake.simulate_pause(false)
+			await process_frame
+			assert_eq(
+				vp.gui_get_focus_owner(),
+				hud.get_restart_button(),
+				"resume_summary_restores_restart_focus_%s" % tag
+			)
 
-	if services != null:
-		services.reset_to_default()
+			await _unmount_viewport_session(vp)
+
 	return true
 
 
@@ -1130,6 +1185,10 @@ func test_no_dead_connections_and_architecture_boundaries() -> bool:
 	var session: GameSession = await _mount_session(fake)
 	assert_not_null(session, "boundary_main_scene_instantiates")
 	if session != null:
+		var boundary_arena: SiphonRunArena = session.get_arena()
+		if boundary_arena != null:
+			boundary_arena.spawn_pulsar_wave(PulsarWave.Direction.LEFT_TO_RIGHT, 0.0, 2.0, 680.0, 35.0)
+			await process_frame
 		var nodes: Array[Node] = [session]
 		nodes.append_array(session.find_children("*", "", true, false))
 		var dead_connections: int = 0
@@ -1159,7 +1218,1324 @@ func test_no_dead_connections_and_architecture_boundaries() -> bool:
 				assert_false(src.contains("user://"), "no_raw_user_path_in_%s" % file_name)
 				assert_false(src.contains("KEY_ESCAPE"), "no_escape_key_in_%s" % file_name)
 				assert_false(src.contains("ui_cancel"), "no_ui_cancel_in_%s" % file_name)
+			if dir_path == "res://scripts/arena" or dir_path == "res://scripts/ui":
+				assert_false(src.contains("PlatformServices"), "no_direct_platform_services_in_%s" % file_name)
 			if file_name != "fake_platform_bridge.gd":
 				assert_false(src.contains("FakePlatformBridge"), "no_fake_bridge_ref_in_%s" % file_name)
 				assert_false(src.contains("res://tests/"), "no_tests_ref_in_%s" % file_name)
+	return true
+
+
+func _mount_viewport_session(fake: FakePlatformBridge, vp_size: Vector2i = Vector2i(1280, 720)) -> SubViewport:
+	var services: PlatformServicesNode = _get_platform_services()
+	if services != null:
+		services.set_bridge(fake)
+	var vp := SubViewport.new()
+	vp.size = vp_size
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp)
+	var packed := load("res://scenes/main.tscn") as PackedScene
+	if packed != null:
+		var session := packed.instantiate() as GameSession
+		vp.add_child(session)
+	await process_frame
+	await process_frame
+	return vp
+
+
+func _unmount_viewport_session(vp: SubViewport) -> void:
+	if is_instance_valid(vp):
+		vp.queue_free()
+	await process_frame
+	var services: PlatformServicesNode = _get_platform_services()
+	if services != null:
+		services.reset_to_default()
+
+
+func _make_mouse_button(
+	button_index: MouseButton,
+	pressed: bool,
+	pos: Vector2,
+	device: int = 0
+) -> InputEventMouseButton:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = button_index
+	ev.pressed = pressed
+	ev.position = pos
+	ev.device = device
+	return ev
+
+
+func _make_mouse_motion(pos: Vector2, device: int = 0) -> InputEventMouseMotion:
+	var ev := InputEventMouseMotion.new()
+	ev.position = pos
+	ev.device = device
+	return ev
+
+
+func _make_touch(index: int, pressed: bool, pos: Vector2) -> InputEventScreenTouch:
+	var ev := InputEventScreenTouch.new()
+	ev.index = index
+	ev.pressed = pressed
+	ev.position = pos
+	return ev
+
+
+func _make_drag(index: int, pos: Vector2) -> InputEventScreenDrag:
+	var ev := InputEventScreenDrag.new()
+	ev.index = index
+	ev.position = pos
+	return ev
+
+
+func _make_key(keycode: Key, pressed: bool = true) -> InputEventKey:
+	var ev := InputEventKey.new()
+	ev.keycode = keycode
+	ev.physical_keycode = keycode
+	ev.pressed = pressed
+	return ev
+
+
+func test_boost_overdrive_multipliers_and_siphon_heat_cycle() -> bool:
+	assert_true(InputMap.has_action("boost_overdrive"), "input_map_has_boost_overdrive")
+	assert_true(InputMap.has_action("heat_vent"), "input_map_has_heat_vent")
+
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "boost_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var hud: SiphonRunHud = session.get_hud()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+	var starter_crystal: StarCrystal = arena.get_first_crystal()
+	assert_not_null(starter_crystal, "boost_requires_starter_crystal")
+	if starter_crystal == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	assert_false(rig.is_boosting(), "boost_starts_inactive")
+	assert_eq(rig.get_siphon_heat(), 0.0, "siphon_heat_starts_at_zero")
+	assert_eq(rig.get_effective_laser_dps(), rig.base_laser_dps, "idle_effective_dps_matches_base")
+	assert_eq(rig.get_effective_laser_range(), rig.base_laser_range, "idle_effective_range_matches_base")
+	assert_eq(rig.get_effective_magnet_radius(), rig.base_magnet_radius, "idle_effective_magnet_matches_base")
+
+	# Measure unboosted laser damage over 6 physics frames on the nearby starter crystal.
+	var hp_before_idle: float = starter_crystal.get_hp_ratio()
+	for _i: int in range(6):
+		await physics_frame
+	var idle_hp_delta: float = hp_before_idle - starter_crystal.get_hp_ratio()
+	assert_gt(idle_hp_delta, 0.0, "idle_autofire_damages_starter_crystal")
+
+	# Hold LMB over open arena to activate Boost/Overdrive.
+	var arena_pos := Vector2(640.0, 360.0)
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, arena_pos))
+	await process_frame
+
+	assert_true(rig.is_boosting(), "lmb_hold_activates_boost_on_desktop")
+	assert_gt(rig.get_effective_laser_dps(), rig.base_laser_dps * 1.5, "boost_increases_laser_dps")
+	assert_gt(rig.get_effective_laser_range(), rig.base_laser_range * 1.2, "boost_increases_laser_range")
+	assert_gt(rig.get_effective_magnet_radius(), rig.base_magnet_radius * 1.4, "boost_increases_magnet_radius")
+
+	var hp_before_boost: float = starter_crystal.get_hp_ratio()
+	for _i: int in range(6):
+		await physics_frame
+	var boost_hp_delta: float = hp_before_boost - starter_crystal.get_hp_ratio()
+	assert_gt(boost_hp_delta, idle_hp_delta * 1.4, "boost_deals_significantly_more_crystal_damage")
+	assert_true(rig.is_laser_firing(), "boosted_laser_is_firing_on_starter_crystal")
+	assert_gt(rig.get_laser_beam_width(), 12.0, "boosted_laser_beam_is_visibly_wider")
+
+	# Hold Boost longer to build clear Siphon Heat, then release over WarpButton.
+	for _i: int in range(18):
+		await physics_frame
+	assert_gt(rig.get_siphon_heat(), 5.0, "boost_raises_siphon_heat")
+	assert_true(rig.is_boosting(), "boost_still_active_before_hud_release")
+
+	var warp_center: Vector2 = hud.get_warp_button().get_global_rect().get_center()
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, warp_center))
+	await process_frame
+	assert_false(rig.is_boosting(), "releasing_lmb_over_hud_stops_boost_cleanly")
+	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "releasing_lmb_over_warp_after_arena_hold_does_not_warp")
+
+	# Pause mid-boost suspends boost and freezes rising heat.
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, arena_pos))
+	await process_frame
+	assert_true(rig.is_boosting(), "boost_re_engages_after_release")
+	fake.simulate_pause(true)
+	await process_frame
+	var heat_paused_boost: float = rig.get_siphon_heat()
+	for _i: int in range(12):
+		await physics_frame
+	assert_eq(rig.get_siphon_heat(), heat_paused_boost, "pause_freezes_siphon_heat_while_boosting")
+	assert_false(rig.is_boosting(), "pause_suspends_boost_state")
+	fake.simulate_pause(false)
+	await process_frame
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, warp_center))
+	await process_frame
+
+	# Passive cooling lowers heat and freezes cleanly while paused.
+	var heat_before_cool: float = rig.get_siphon_heat()
+	for _i: int in range(12):
+		await physics_frame
+	assert_lt(rig.get_siphon_heat(), heat_before_cool, "siphon_heat_cools_passively_after_release")
+
+	fake.simulate_pause(true)
+	await process_frame
+	var heat_paused_cool: float = rig.get_siphon_heat()
+	for _i: int in range(12):
+		await physics_frame
+	assert_eq(rig.get_siphon_heat(), heat_paused_cool, "pause_freezes_passive_heat_cooling")
+	fake.simulate_pause(false)
+	await process_frame
+
+	# Pressing LMB directly on WarpButton must NOT activate Boost, and dragging off cancels warp.
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, warp_center))
+	await process_frame
+	assert_false(rig.is_boosting(), "lmb_press_on_warp_button_does_not_activate_boost")
+	vp.push_input(_make_mouse_motion(arena_pos))
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, arena_pos))
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "drag_off_warp_button_cancels_warp")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_boost_extends_laser_range_and_shard_magnet_behaviorally() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "boost_range_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+	arena.min_crystal_count = 0
+	arena.max_crystal_count = 1
+	arena.clear_harvestables()
+	await process_frame
+
+	# Place crystal at 245px (between 210 base and 283.5 boosted) and shard at 200px (between 150 and 247.5).
+	rig.global_position = Vector2(-150.0, 0.0)
+	rig.set_pointer_target(rig.global_position)
+	var far_crystal: StarCrystal = arena.spawn_crystal_at(rig.global_position + Vector2(245.0, 0.0), 60.0, 3)
+	var far_shard: StarShardPickup = arena.spawn_shard_at(rig.global_position + Vector2(200.0, 0.0))
+	assert_not_null(far_crystal, "boost_range_spawns_far_crystal")
+	assert_not_null(far_shard, "boost_range_spawns_far_shard")
+	if far_crystal == null or far_shard == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	for _i: int in range(10):
+		await physics_frame
+	assert_eq(far_crystal.get_hp_ratio(), 1.0, "unboosted_laser_cannot_reach_crystal_at_245px")
+	assert_ge(
+		far_shard.global_position.distance_to(rig.global_position),
+		198.0,
+		"unboosted_magnet_does_not_pull_shard_at_200px"
+	)
+
+	var arena_pos := Vector2(640.0, 360.0)
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, arena_pos))
+	for _i: int in range(12):
+		await physics_frame
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, arena_pos))
+	await process_frame
+	assert_lt(far_crystal.get_hp_ratio(), 1.0, "boosted_laser_reaches_and_damages_crystal_at_245px")
+	assert_lt(
+		far_shard.global_position.distance_to(rig.global_position),
+		185.0,
+		"boosted_magnet_pulls_shard_from_200px"
+	)
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_overheat_weakens_laser_for_2_5s_without_losing_shards() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "overheat_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+	assert_eq(rig.overheat_duration, 2.5, "overheat_duration_is_2_5_seconds")
+	assert_false(rig.is_overheated(), "rig_starts_not_overheated")
+
+	# Steer onto starter crystal to harvest Star Shards before overheating.
+	var starter: StarCrystal = arena.get_first_crystal()
+	assert_not_null(starter, "overheat_requires_starter_crystal")
+	if starter == null:
+		await _unmount_viewport_session(vp)
+		return true
+	rig.set_pointer_target(starter.global_position)
+
+	var arena_pos := Vector2(640.0, 360.0)
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, arena_pos))
+
+	var overheat_events: Array[float] = []
+	var overheat_ended_events: Array[bool] = []
+	rig.overheat_started.connect(func(dur: float) -> void: overheat_events.append(dur))
+	rig.overheat_ended.connect(func() -> void: overheat_ended_events.append(true))
+
+	var frames: int = 0
+	while not rig.is_overheated() and frames < 240:
+		await physics_frame
+		frames += 1
+
+	assert_true(rig.is_overheated(), "continuous_boost_triggers_overheat_at_max_heat")
+	assert_eq(overheat_events.size(), 1, "overheat_started_emitted_once")
+	if overheat_events.size() != 1:
+		await _unmount_viewport_session(vp)
+		return true
+	assert_eq(overheat_events[0], 2.5, "overheat_started_reports_2_5s")
+	assert_gt(rig.get_overheat_remaining(), 2.3, "overheat_remaining_starts_near_2_5s")
+	assert_le(rig.get_overheat_remaining(), 2.5, "overheat_remaining_capped_at_2_5s")
+	assert_false(rig.is_boosting(), "overheat_disables_boost_even_while_lmb_held")
+	assert_lt(rig.get_effective_laser_dps(), rig.base_laser_dps * 0.5, "overheat_weakens_effective_laser_dps")
+
+	# Cozy Tension: Overheat must NOT end Siphon Run or wipe harvested Star Shards.
+	var shards_at_overheat: int = arena.get_star_shards()
+	assert_gt(float(shards_at_overheat), 0.0, "player_harvested_shards_prior_to_overheat")
+	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "overheat_does_not_end_siphon_run")
+
+	# Release LMB and spawn a fresh high-HP crystal right next to the rig so weakened DPS is always asserted.
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, arena_pos))
+	await process_frame
+	arena.min_crystal_count = 0
+	arena.max_crystal_count = 1
+	arena.clear_harvestables()
+	await process_frame
+	rig.set_pointer_target(rig.global_position)
+	var test_crystal: StarCrystal = arena.spawn_crystal_at(rig.global_position + Vector2(90.0, 0.0), 120.0, 3)
+	assert_not_null(test_crystal, "overheat_spawns_dps_check_crystal")
+	if test_crystal == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	assert_true(test_crystal.is_alive(), "overheat_dps_check_crystal_alive")
+	var hp_overheat_start: float = test_crystal.get_hp_ratio()
+	for _i: int in range(10):
+		await physics_frame
+	var overheat_damage_ratio: float = hp_overheat_start - test_crystal.get_hp_ratio()
+	var expected_normal_ratio: float = (rig.base_laser_dps * (10.0 / 60.0)) / test_crystal.max_hp
+	assert_gt(overheat_damage_ratio, 0.0, "overheated_laser_still_fires_weakly")
+	assert_lt(overheat_damage_ratio, expected_normal_ratio * 0.6, "overheated_laser_deals_weakened_damage")
+
+	# Platform pause must freeze overheat countdown and cooling heat.
+	fake.simulate_pause(true)
+	await process_frame
+	var remaining_paused: float = rig.get_overheat_remaining()
+	var heat_paused: float = rig.get_siphon_heat()
+	for _i: int in range(15):
+		await physics_frame
+	assert_eq(rig.get_overheat_remaining(), remaining_paused, "pause_freezes_overheat_timer")
+	assert_eq(rig.get_siphon_heat(), heat_paused, "pause_freezes_overheat_cooling")
+	fake.simulate_pause(false)
+	await process_frame
+
+	# Wait until 2.5s Overheat finishes naturally.
+	var cool_frames: int = 0
+	while rig.is_overheated() and cool_frames < 210:
+		await physics_frame
+		cool_frames += 1
+
+	assert_false(rig.is_overheated(), "overheat_ends_after_2_5s")
+	assert_eq(overheat_ended_events.size(), 1, "overheat_ended_emitted_once")
+	assert_eq(rig.get_overheat_remaining(), 0.0, "overheat_remaining_reaches_zero")
+	assert_eq(rig.get_siphon_heat(), 0.0, "siphon_heat_cools_to_zero_after_overheat")
+	assert_eq(rig.get_effective_laser_dps(), rig.base_laser_dps, "normal_laser_dps_restored_after_overheat")
+	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "run_remains_active_after_overheat_recovery")
+	assert_ge(float(arena.get_star_shards()), float(shards_at_overheat), "overheat_preserves_100_percent_star_shards")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_heat_vent_remapped_scaling_and_can_vent_threshold() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "c5_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var hud: SiphonRunHud = session.get_hud()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+
+	# Customize threshold away from 25% to prove HUD reads can_vent from MiningRig, not a hardcoded ratio.
+	rig.heat_vent_min_heat = 40.0
+
+	var vent_events: Array[Dictionary] = []
+	rig.heat_vented.connect(func(_origin: Vector2, vented: float, heat_ratio: float, radius: float, damage: float) -> void:
+		vent_events.append({"vented": vented, "heat_ratio": heat_ratio, "radius": radius, "damage": damage})
+	)
+
+	var arena_pos := Vector2(640.0, 360.0)
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, arena_pos))
+	var frames_30: int = 0
+	while rig.get_siphon_heat() < 30.0 and frames_30 < 120:
+		await physics_frame
+		frames_30 += 1
+	assert_false(rig.can_heat_vent(), "c5_below_custom_40_min_heat_cannot_vent")
+	assert_true(hud.get_heat_text().begins_with("HEAT "), "c5_hud_stays_idle_below_custom_can_vent_threshold")
+	assert_false(hud.has_any_heat_override(), "c5_hud_no_alert_override_below_custom_threshold")
+
+	# Continue boosting until can_heat_vent() FIRST becomes true (>= 40%).
+	var frames_40: int = 0
+	while not rig.can_heat_vent() and frames_40 < 120:
+		await physics_frame
+		frames_40 += 1
+
+	assert_true(rig.can_heat_vent(), "c5_can_vent_at_custom_40_threshold")
+	var expected_pct: int = roundi((rig.get_siphon_heat() / rig.max_siphon_heat) * 100.0)
+	assert_eq(hud.get_heat_text(), "VENT %d%%" % expected_pct, "c5_vent_ready_label_shows_compact_numeric_percent")
+	assert_true(hud.is_heat_alert_styled(), "c5_vent_ready_sets_alert_overrides")
+
+	# Trigger Heat Vent right at threshold (~40.5): remapped heat_ratio ~ 0.0 -> min radius & min damage.
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_RIGHT, true, arena_pos))
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, arena_pos))
+	await process_frame
+	assert_eq(vent_events.size(), 1, "c5_min_threshold_vent_fires")
+	if vent_events.size() != 1:
+		await _unmount_viewport_session(vp)
+		return true
+	var ev_min: Dictionary = vent_events[0]
+	var min_ratio: float = ev_min["heat_ratio"]
+	var min_r: float = ev_min["radius"]
+	var min_d: float = ev_min["damage"]
+	assert_lt(min_ratio, 0.05, "c5_min_threshold_vent_remaps_heat_ratio_near_zero")
+	assert_lt(min_r, rig.heat_vent_min_radius + 4.0, "c5_min_threshold_vent_uses_remapped_min_radius")
+	assert_lt(min_d, rig.heat_vent_min_damage + 3.0, "c5_min_threshold_vent_uses_remapped_min_damage")
+
+	# Build high heat (>= 80%) and trigger Heat Vent: remapped ratio, radius, and damage scale strongly.
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, arena_pos))
+	var frames_80: int = 0
+	while rig.get_siphon_heat() < 80.0 and frames_80 < 200:
+		await physics_frame
+		frames_80 += 1
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_RIGHT, true, arena_pos))
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, arena_pos))
+	await process_frame
+	assert_eq(vent_events.size(), 2, "c5_high_heat_vent_fires")
+	if vent_events.size() != 2:
+		await _unmount_viewport_session(vp)
+		return true
+	var ev_high: Dictionary = vent_events[1]
+	var high_ratio: float = ev_high["heat_ratio"]
+	var high_r: float = ev_high["radius"]
+	var high_d: float = ev_high["damage"]
+	assert_gt(high_ratio, 0.65, "c5_high_heat_vent_remaps_heat_ratio_above_0_65")
+	assert_gt(high_r, 200.0, "c5_high_heat_vent_scales_radius_up")
+	assert_gt(high_d, 65.0, "c5_high_heat_vent_scales_damage_up")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_heat_vent_shockwave_damages_crystals_and_shakes_camera() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "vent_blast_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+
+	var vent_events: Array[float] = []
+	rig.heat_vented.connect(func(_o: Vector2, vented: float, _ratio: float, _r: float, _d: float) -> void:
+		vent_events.append(vented)
+	)
+
+	# Below min heat (25.0), RMB Heat Vent must do nothing.
+	var arena_pos := Vector2(640.0, 360.0)
+	assert_false(rig.can_heat_vent(), "cannot_heat_vent_at_zero_heat")
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_RIGHT, true, arena_pos))
+	await process_frame
+	assert_eq(vent_events.size(), 0, "rmb_vent_ignored_below_min_heat")
+
+	# Build high heat (>= 75) via LMB Boost, then place a dedicated crystal inside blast radius.
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, arena_pos))
+	var heat_frames: int = 0
+	while rig.get_siphon_heat() < 75.0 and heat_frames < 180:
+		await physics_frame
+		heat_frames += 1
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, arena_pos))
+	await process_frame
+
+	assert_true(rig.can_heat_vent(), "can_heat_vent_above_min_heat")
+	rig.set_pointer_target(rig.global_position)
+	var blast_target: StarCrystal = arena.spawn_crystal_at(rig.global_position + Vector2(95.0, 0.0), 120.0, 3)
+	assert_not_null(blast_target, "vent_blast_spawns_target_crystal")
+	if blast_target == null:
+		await _unmount_viewport_session(vp)
+		return true
+	var hp_before: float = blast_target.get_hp_ratio()
+
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_RIGHT, true, arena_pos))
+	await process_frame
+
+	assert_eq(vent_events.size(), 1, "rmb_triggers_heat_vent_once")
+	assert_eq(rig.get_siphon_heat(), 0.0, "heat_vent_dumps_siphon_heat_to_zero")
+	assert_lt(blast_target.get_hp_ratio(), hp_before, "heat_vent_shockwave_damages_nearby_crystal")
+	assert_gt(float(arena.get_active_vent_effect_count()), 0.0, "heat_vent_spawns_shockwave_ring_effect")
+
+	# Verify camera trauma shake, pause freeze, and exact rest recovery via public Arena queries.
+	assert_gt(arena.get_camera_trauma(), 0.2, "heat_vent_adds_camera_trauma")
+	fake.simulate_pause(true)
+	await process_frame
+	var trauma_when_paused: float = arena.get_camera_trauma()
+	var pause_start_ms: int = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - pause_start_ms < 80:
+		await process_frame
+	assert_eq(arena.get_camera_trauma(), trauma_when_paused, "pause_freezes_camera_trauma_decay")
+	fake.simulate_pause(false)
+	await process_frame
+
+	var decay_start_ms: int = Time.get_ticks_msec()
+	while arena.get_camera_trauma() > 0.0 and Time.get_ticks_msec() - decay_start_ms < 1500:
+		await process_frame
+	assert_eq(arena.get_camera_trauma(), 0.0, "camera_trauma_decays_to_zero")
+	assert_eq(arena.get_camera_offset(), Vector2.ZERO, "camera_offset_restores_exact_rest")
+	assert_eq(arena.get_camera_rotation(), 0.0, "camera_rotation_restores_exact_rest")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_heat_vent_space_focus_safety_and_overheat_block() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "vent_space_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var hud: SiphonRunHud = session.get_hud()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+	assert_eq(hud.get_warp_button().focus_mode, Control.FOCUS_NONE, "warp_button_has_focus_none")
+
+	var vent_damages: Array[float] = []
+	rig.heat_vented.connect(func(_o: Vector2, _v: float, _ratio: float, _r: float, damage: float) -> void:
+		vent_damages.append(damage)
+	)
+
+	# Finish run -> restart from SummaryOverlay (where RestartButton had focus) -> press Space for Vent!
+	session.request_manual_warp()
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.RUN_SUMMARY, "vent_space_entered_summary")
+	hud.get_restart_button().pressed.emit()
+	await process_frame
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "vent_space_restarted_run")
+
+	var arena_pos := Vector2(640.0, 360.0)
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, arena_pos))
+	var frames: int = 0
+	while rig.get_siphon_heat() < 34.0 and frames < 120:
+		await physics_frame
+		frames += 1
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, arena_pos))
+	await process_frame
+
+	vp.push_input(_make_key(KEY_SPACE, true))
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "space_for_heat_vent_never_triggers_manual_warp")
+	assert_eq(vent_damages.size(), 1, "space_triggers_heat_vent")
+	assert_eq(rig.get_siphon_heat(), 0.0, "space_heat_vent_dumps_heat_to_zero")
+
+	# Heat Vent must be blocked while Overheated.
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, arena_pos))
+	var oh_frames: int = 0
+	while not rig.is_overheated() and oh_frames < 240:
+		await physics_frame
+		oh_frames += 1
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, arena_pos))
+	await process_frame
+	assert_true(rig.is_overheated(), "entered_overheat_for_vent_block_check")
+	assert_false(rig.can_heat_vent(), "cannot_heat_vent_while_overheated")
+	vp.push_input(_make_key(KEY_SPACE, true))
+	await process_frame
+	assert_eq(vent_damages.size(), 1, "space_vent_ignored_while_overheated")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_arena_camera_realtime_decay_at_zero_time_scale_and_exit_reset() -> bool:
+	var holder := Node2D.new()
+	root.add_child(holder)
+
+	var camera := ArenaCamera.new()
+	camera.process_callback = Camera2D.CAMERA2D_PROCESS_PHYSICS
+	var rest_offset := Vector2(3.5, -2.5)
+	var rest_rotation: float = 0.125
+	camera.offset = rest_offset
+	camera.rotation = rest_rotation
+	camera.ignore_rotation = false
+	camera.decay = 5.0
+	holder.add_child(camera)
+	await process_frame
+
+	# 1. Trauma must decay to 0.0 in real time even while Engine.time_scale == 0.0.
+	Engine.time_scale = 0.0
+	camera.add_trauma(0.6)
+	var decay_start_ms: int = Time.get_ticks_msec()
+	while camera.get_trauma() > 0.0 and Time.get_ticks_msec() - decay_start_ms < 1000:
+		await process_frame
+	# Restore Engine.time_scale immediately before assertions so no failure can leak it.
+	Engine.time_scale = 1.0
+
+	assert_eq(Engine.time_scale, 1.0, "j3_time_scale_restored_to_1")
+	assert_eq(camera.get_trauma(), 0.0, "j3_camera_trauma_decays_to_zero_at_zero_time_scale")
+	assert_eq(camera.offset, rest_offset, "j3_camera_restores_exact_rest_offset_after_decay")
+	assert_eq(camera.rotation, rest_rotation, "j3_camera_restores_exact_rest_rotation_after_decay")
+
+	# 2. Mid-shake tree exit must immediately clear trauma and restore exact rest offset & rotation.
+	camera.decay = 1.0
+	camera.add_trauma(0.95)
+	var shake_start_ms: int = Time.get_ticks_msec()
+	while (
+		camera.offset == rest_offset
+		and is_equal_approx(camera.rotation, rest_rotation)
+		and Time.get_ticks_msec() - shake_start_ms < 300
+	):
+		await process_frame
+
+	assert_gt(camera.get_trauma(), 0.1, "j3_camera_mid_shake_has_active_trauma")
+	var displaced: bool = (
+		camera.offset != rest_offset
+		or not is_equal_approx(camera.rotation, rest_rotation)
+	)
+	assert_true(displaced, "j3_camera_mid_shake_displaces_offset_or_rotation")
+
+	holder.remove_child(camera)
+	assert_eq(camera.get_trauma(), 0.0, "j3_exit_tree_mid_shake_clears_trauma")
+	assert_eq(camera.offset, rest_offset, "j3_exit_tree_mid_shake_restores_rest_offset")
+	assert_eq(camera.rotation, rest_rotation, "j3_exit_tree_mid_shake_restores_rest_rotation")
+
+	camera.free()
+	holder.queue_free()
+	await process_frame
+	return true
+
+
+func test_hud_compact_labels_use_shared_theme_variation() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "j2_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var hud: SiphonRunHud = session.get_hud()
+	var hud_root: Control = hud.get_hud_root()
+	assert_not_null(hud_root.theme, "j2_hud_has_theme")
+	if hud_root.theme == null:
+		await _unmount_viewport_session(vp)
+		return true
+	assert_eq(
+		hud_root.theme.get_font_size("font_size", "HudCompactLabel"),
+		20,
+		"j2_theme_defines_hud_compact_label_font_size_20"
+	)
+
+	var compact_count: int = 0
+	var compact_override_count: int = 0
+	for node: Node in hud_root.find_children("*", "Label", true, false):
+		var lbl := node as Label
+		if lbl.theme_type_variation == &"HudCompactLabel":
+			compact_count += 1
+			if lbl.has_theme_font_size_override("font_size"):
+				compact_override_count += 1
+	assert_eq(compact_count, 3, "j2_three_compact_hud_labels_use_theme_variation")
+	assert_eq(compact_override_count, 0, "j2_compact_hud_labels_have_no_per_node_font_size_override")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_pulsar_wave_telegraph_pause_and_single_hit_shield_damage() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "pulsar_telegraph_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+
+	assert_eq(rig.get_shield(), rig.max_shield, "rig_starts_at_full_shield")
+	assert_eq(rig.max_shield, 100.0, "rig_max_shield_is_100")
+
+	rig.global_position = Vector2(0.0, 25.0)
+	rig.set_pointer_target(rig.global_position)
+	await physics_frame
+
+	var wave: PulsarWave = arena.spawn_pulsar_wave(
+		PulsarWave.Direction.LEFT_TO_RIGHT,
+		rig.global_position.y,
+		0.30,
+		1800.0,
+		35.0
+	)
+	assert_not_null(wave, "spawn_pulsar_wave_returns_wave")
+	if wave == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	assert_eq(wave.collision_layer, 8, "pulsar_wave_uses_hazards_collision_layer_4")
+	assert_true(wave.is_telegraphing(), "pulsar_wave_starts_in_telegraph_phase")
+	assert_eq(arena.get_active_pulsar_waves().size(), 1, "active_pulsar_waves_tracks_spawned_wave")
+	assert_true(wave.is_telegraph_visual_visible(), "telegraph_visual_visible_before_sweep")
+	assert_false(wave.is_sweep_visual_visible(), "sweep_visual_hidden_during_telegraph")
+
+	# Telegraph phase deals zero shield damage.
+	for _i: int in range(6):
+		await physics_frame
+	assert_true(wave.is_telegraphing(), "wave_still_telegraphing_before_duration")
+	assert_eq(rig.get_shield(), 100.0, "telegraph_phase_deals_zero_shield_damage")
+
+	# Pause freezes telegraph countdown cleanly.
+	fake.simulate_pause(true)
+	await process_frame
+	var telegraph_paused: float = wave.get_telegraph_remaining()
+	for _i: int in range(12):
+		await physics_frame
+	assert_eq(wave.get_telegraph_remaining(), telegraph_paused, "pause_freezes_pulsar_wave_telegraph")
+	fake.simulate_pause(false)
+	await process_frame
+
+	# Sweep phase hits rig once and shakes camera.
+	var saw_sweeping: bool = false
+	var saw_sweep_visual: bool = false
+	var saw_hit_trauma: bool = false
+	var sweep_frames: int = 0
+	while is_instance_valid(wave) and sweep_frames < 120:
+		await physics_frame
+		sweep_frames += 1
+		if is_instance_valid(wave) and wave.is_sweeping():
+			saw_sweeping = true
+			if wave.is_sweep_visual_visible():
+				saw_sweep_visual = true
+		if arena.get_camera_trauma() > 0.2:
+			saw_hit_trauma = true
+
+	assert_true(saw_sweeping, "pulsar_wave_transitions_to_sweeping_phase")
+	assert_true(saw_sweep_visual, "pulsar_wave_shows_sweep_visual_while_sweeping")
+	assert_true(saw_hit_trauma, "pulsar_wave_hit_shakes_camera")
+	assert_eq(rig.get_shield(), 65.0, "pulsar_wave_damages_rig_shield_exactly_once")
+	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "single_wave_hit_keeps_run_active")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_pulsar_wave_dodge_and_shield_depletion_auto_warp() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "pulsar_depletion_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var hud: SiphonRunHud = session.get_hud()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+
+	# Harvest Star Shards before testing Shield depletion so we prove 100% shard safety.
+	var starter: StarCrystal = arena.get_first_crystal()
+	assert_not_null(starter, "pulsar_depletion_requires_starter_crystal")
+	if starter == null:
+		await _unmount_viewport_session(vp)
+		return true
+	rig.set_pointer_target(starter.global_position)
+	var harvest_frames: int = 0
+	while arena.get_star_shards() == 0 and harvest_frames < 180:
+		await physics_frame
+		harvest_frames += 1
+	assert_gt(float(arena.get_star_shards()), 0.0, "pulsar_test_harvested_star_shards")
+
+	# Dodging out of a PulsarWave lane avoids shield damage completely.
+	rig.global_position = Vector2(0.0, -170.0)
+	rig.set_pointer_target(rig.global_position)
+	var dodge_wave: PulsarWave = arena.spawn_pulsar_wave(
+		PulsarWave.Direction.RIGHT_TO_LEFT,
+		180.0,
+		0.12,
+		2200.0,
+		35.0
+	)
+	assert_not_null(dodge_wave, "dodge_wave_spawns")
+	var dodge_frames: int = 0
+	while is_instance_valid(dodge_wave) and dodge_frames < 120:
+		await physics_frame
+		dodge_frames += 1
+	assert_eq(rig.get_shield(), 100.0, "dodging_out_of_pulsar_lane_avoids_shield_damage")
+
+	# Three direct hits (35 each) deplete Shield 100 -> 65 -> 30 -> 0 and auto-warp with 100% shards safe.
+	var wave_a: PulsarWave = arena.spawn_pulsar_wave(PulsarWave.Direction.TOP_TO_BOTTOM, rig.global_position.x, 0.08, 2400.0, 35.0)
+	var wa_frames: int = 0
+	while is_instance_valid(wave_a) and wa_frames < 120:
+		await physics_frame
+		wa_frames += 1
+	assert_eq(rig.get_shield(), 65.0, "first_direct_hit_reduces_shield_to_65")
+	for _i: int in range(52):
+		await physics_frame
+
+	var wave_b: PulsarWave = arena.spawn_pulsar_wave(PulsarWave.Direction.TOP_TO_BOTTOM, rig.global_position.x, 0.08, 2400.0, 35.0)
+	var wb_frames: int = 0
+	while is_instance_valid(wave_b) and wb_frames < 120:
+		await physics_frame
+		wb_frames += 1
+	assert_eq(rig.get_shield(), 30.0, "second_direct_hit_reduces_shield_to_30")
+	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "shield_above_zero_keeps_run_active")
+	for _i: int in range(52):
+		await physics_frame
+
+	var shards_before_depletion: int = arena.get_star_shards()
+	var stop_count_before: int = fake.gameplay_stop_count
+	var _wave_c: PulsarWave = arena.spawn_pulsar_wave(PulsarWave.Direction.BOTTOM_TO_TOP, rig.global_position.x, 0.08, 2400.0, 35.0)
+	var wc_frames: int = 0
+	while session.get_state() == GameSession.State.SIPHON_RUN and wc_frames < 120:
+		await physics_frame
+		wc_frames += 1
+
+	assert_eq(rig.get_shield(), 0.0, "third_hit_depletes_shield_to_zero")
+	assert_eq(session.get_state(), GameSession.State.RUN_SUMMARY, "shield_depletion_auto_warps_to_summary")
+	assert_eq(fake.gameplay_stop_count, stop_count_before + 1, "shield_depletion_notifies_gameplay_stop")
+	var result: SiphonRunResult = session.get_last_run_result()
+	assert_not_null(result, "shield_depletion_produces_run_result")
+	if result == null:
+		await _unmount_viewport_session(vp)
+		return true
+	assert_eq(result.end_reason, SiphonRunResult.EndReason.SHIELD_DEPLETED, "shield_depletion_records_shield_depleted_reason")
+	assert_eq(result.star_shards_collected, shards_before_depletion, "cozy_tension_preserves_100_percent_star_shards_on_shield_zero")
+	assert_eq(hud.get_summary_reason_text(), "Emergency Warp (100% Star Shards Safe)", "summary_shows_cozy_tension_emergency_warp_text")
+
+	# Restart resets Shield to 100 and auto-spawns periodic Pulsar Waves when enabled.
+	arena.pulsar_first_delay = 0.25
+	arena.pulsar_wave_interval = 0.40
+	arena.set_auto_pulsar_enabled(true)
+	hud.get_restart_button().pressed.emit()
+	await process_frame
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "can_restart_after_shield_depletion")
+	assert_eq(rig.get_shield(), 100.0, "restart_restores_full_shield")
+
+	var auto_frames: int = 0
+	while arena.get_active_pulsar_waves().is_empty() and auto_frames < 60:
+		await physics_frame
+		auto_frames += 1
+	assert_gt(float(arena.get_active_pulsar_waves().size()), 0.0, "arena_auto_spawns_periodic_pulsar_waves")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_pulsar_wave_stays_frozen_behind_summary_after_pause_resume() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "c1_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	arena.set_auto_pulsar_enabled(false)
+	var wave: PulsarWave = arena.spawn_pulsar_wave(
+		PulsarWave.Direction.LEFT_TO_RIGHT,
+		0.0,
+		0.50,
+		900.0,
+		35.0
+	)
+	assert_not_null(wave, "c1_wave_spawns")
+	if wave == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	await physics_frame
+	session.request_manual_warp()
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.RUN_SUMMARY, "c1_entered_run_summary")
+
+	var frozen_remaining: float = wave.get_telegraph_remaining()
+	for _i: int in range(6):
+		await physics_frame
+	assert_eq(wave.get_telegraph_remaining(), frozen_remaining, "c1_wave_frozen_initially_in_summary")
+
+	# Platform pause + resume while in RUN_SUMMARY must NOT unfreeze the wave behind SummaryOverlay.
+	fake.simulate_pause(true)
+	await process_frame
+	fake.simulate_pause(false)
+	await process_frame
+
+	for _i: int in range(15):
+		await physics_frame
+
+	assert_true(is_instance_valid(wave), "c1_wave_still_valid_behind_summary")
+	if not is_instance_valid(wave):
+		await _unmount_viewport_session(vp)
+		return true
+	assert_true(wave.is_paused(), "c1_wave_stays_paused_after_summary_pause_resume")
+	assert_eq(
+		wave.get_telegraph_remaining(),
+		frozen_remaining,
+		"c1_wave_telegraph_remains_frozen_after_summary_pause_resume"
+	)
+	assert_true(wave.is_telegraphing(), "c1_wave_phase_remains_telegraph_after_summary_pause_resume")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_concurrent_pulsar_waves_isolate_hitbox_shape_and_phase_gating() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "c2_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+
+	# Park rig at top-left so wave_h hits it while wave_v (far right) sweeps past unhit.
+	rig.global_position = Vector2(-280.0, -100.0)
+	rig.set_pointer_target(rig.global_position)
+	await physics_frame
+
+	var wave_h: PulsarWave = arena.spawn_pulsar_wave(
+		PulsarWave.Direction.LEFT_TO_RIGHT,
+		rig.global_position.y,
+		0.12,
+		900.0,
+		35.0
+	)
+	var wave_v: PulsarWave = arena.spawn_pulsar_wave(
+		PulsarWave.Direction.TOP_TO_BOTTOM,
+		260.0,
+		0.12,
+		600.0,
+		35.0
+	)
+	assert_not_null(wave_h, "c2_horizontal_wave_spawns")
+	assert_not_null(wave_v, "c2_vertical_wave_spawns")
+	if wave_h == null or wave_v == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var expected_h_size := Vector2(wave_h.wave_thickness, wave_h.horizontal_lane_half_width * 2.0)
+	var expected_v_size := Vector2(wave_v.vertical_lane_half_width * 2.0, wave_v.wave_thickness)
+	assert_eq(wave_h.get_hitbox_size(), expected_h_size, "c2_horizontal_wave_keeps_own_shape_size")
+	assert_eq(wave_v.get_hitbox_size(), expected_v_size, "c2_vertical_wave_keeps_own_shape_size")
+	assert_false(wave_h.is_hitbox_active(), "h1_horizontal_hitbox_disabled_during_telegraph")
+	assert_false(wave_v.is_hitbox_active(), "h1_vertical_hitbox_disabled_during_telegraph")
+
+	# Advance until both waves enter SWEEPING.
+	var frames: int = 0
+	while (wave_h.is_telegraphing() or wave_v.is_telegraphing()) and frames < 60:
+		await physics_frame
+		frames += 1
+
+	assert_true(wave_h.is_sweeping(), "h1_horizontal_entered_sweeping")
+	assert_true(wave_v.is_sweeping(), "h1_vertical_entered_sweeping")
+	assert_true(wave_v.is_hitbox_active(), "h1_unhit_sweeping_wave_enables_hitbox")
+	assert_eq(wave_h.get_hitbox_size(), expected_h_size, "c2_horizontal_shape_isolated_during_sweep")
+	assert_eq(wave_v.get_hitbox_size(), expected_v_size, "c2_vertical_shape_isolated_during_sweep")
+
+	# Advance until wave_h hits rig; its hitbox must immediately disable while still sweeping.
+	var hit_frames: int = 0
+	while rig.get_shield() == 100.0 and is_instance_valid(wave_h) and hit_frames < 60:
+		await physics_frame
+		hit_frames += 1
+
+	assert_eq(rig.get_shield(), 65.0, "h1_horizontal_wave_hits_rig")
+	assert_true(is_instance_valid(wave_h), "h1_horizontal_wave_still_sweeping_after_early_hit")
+	if not is_instance_valid(wave_h):
+		await _unmount_viewport_session(vp)
+		return true
+	assert_false(wave_h.is_hitbox_active(), "h1_hitbox_disabled_after_hitting_rig")
+	assert_true(is_instance_valid(wave_v) and wave_v.is_hitbox_active(), "h1_other_wave_hitbox_remains_active")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_pulsar_wave_final_tick_high_speed_sweep_hits_rig() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "c4_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+
+	# Park rig near far-right boundary; spawn a wave fast enough to cross and exit on a single tick.
+	var bounds: Rect2 = arena.get_arena_bounds()
+	rig.global_position = Vector2(bounds.end.x - 10.0, 0.0)
+	rig.set_pointer_target(rig.global_position)
+	await physics_frame
+
+	var hyper_wave: PulsarWave = arena.spawn_pulsar_wave(
+		PulsarWave.Direction.LEFT_TO_RIGHT,
+		rig.global_position.y,
+		0.05,
+		80000.0,
+		35.0
+	)
+	assert_not_null(hyper_wave, "c4_hyper_wave_spawns")
+	var frames: int = 0
+	while is_instance_valid(hyper_wave) and frames < 60:
+		await physics_frame
+		frames += 1
+	assert_eq(rig.get_shield(), 65.0, "c4_single_tick_full_arena_sweep_hits_rig_before_freeing")
+
+	# Wait out invulnerability, then check a normal-speed wave hitting rig on its final tick.
+	for _i: int in range(52):
+		await physics_frame
+
+	rig.global_position = Vector2(bounds.end.x - 4.0, 0.0)
+	rig.set_pointer_target(rig.global_position)
+	var edge_wave: PulsarWave = arena.spawn_pulsar_wave(
+		PulsarWave.Direction.LEFT_TO_RIGHT,
+		rig.global_position.y,
+		0.05,
+		2600.0,
+		35.0
+	)
+	assert_not_null(edge_wave, "c4_edge_wave_spawns")
+	var edge_frames: int = 0
+	while is_instance_valid(edge_wave) and edge_frames < 90:
+		await physics_frame
+		edge_frames += 1
+	assert_eq(rig.get_shield(), 30.0, "c4_edge_rig_hit_on_final_sweep_tick")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_adaptive_device_hud_visibility_desktop_vs_mobile() -> bool:
+	# 1. Desktop device_type on small viewport still shows desktop hints and hides touch buttons.
+	var desktop_fake := FakePlatformBridge.new()
+	desktop_fake.device_type = "desktop"
+	var desktop_vp: SubViewport = await _mount_viewport_session(desktop_fake, Vector2i(800, 450))
+	var desktop_session := desktop_vp.get_child(0) as GameSession
+	assert_not_null(desktop_session, "desktop_adaptive_session_instantiates")
+	if desktop_session == null:
+		await _unmount_viewport_session(desktop_vp)
+		return true
+
+	var desktop_hud: SiphonRunHud = desktop_session.get_hud()
+	assert_true(desktop_hud.is_desktop_hint_visible(), "desktop_device_shows_desktop_hint_panel_even_at_800x450")
+	assert_false(desktop_hud.is_mobile_controls_visible(), "desktop_device_hides_mobile_controls_box")
+	assert_false(desktop_hud.get_boost_button().is_visible_in_tree(), "desktop_hides_boost_button")
+	assert_false(desktop_hud.get_vent_button().is_visible_in_tree(), "desktop_hides_vent_button")
+	var hint_text: String = desktop_hud.get_desktop_hint_text()
+	assert_true(hint_text.contains("LMB"), "desktop_hint_mentions_lmb")
+	assert_true(hint_text.contains("Space"), "desktop_hint_mentions_space")
+	assert_false(hint_text.to_lower().contains("esc"), "desktop_hint_has_no_esc")
+	await _unmount_viewport_session(desktop_vp)
+
+	# 2. Mobile device_type on desktop-sized viewport hides desktop hints and shows touch controls.
+	var mobile_fake := FakePlatformBridge.new()
+	mobile_fake.device_type = "mobile"
+	var mobile_vp: SubViewport = await _mount_viewport_session(mobile_fake, Vector2i(1280, 720))
+	var mobile_session := mobile_vp.get_child(0) as GameSession
+	assert_not_null(mobile_session, "mobile_adaptive_session_instantiates")
+	if mobile_session == null:
+		await _unmount_viewport_session(mobile_vp)
+		return true
+
+	var mobile_hud: SiphonRunHud = mobile_session.get_hud()
+	var boost_btn: Button = mobile_hud.get_boost_button()
+	var vent_btn: Button = mobile_hud.get_vent_button()
+	assert_false(mobile_hud.is_desktop_hint_visible(), "mobile_device_hides_desktop_hint_panel_even_at_1280x720")
+	assert_true(mobile_hud.is_mobile_controls_visible(), "mobile_device_shows_mobile_controls_box")
+	assert_true(boost_btn.is_visible_in_tree(), "mobile_shows_boost_button")
+	assert_true(vent_btn.is_visible_in_tree(), "mobile_shows_vent_button")
+	assert_eq(boost_btn.focus_mode, Control.FOCUS_NONE, "boost_button_has_focus_none")
+	assert_eq(vent_btn.focus_mode, Control.FOCUS_NONE, "vent_button_has_focus_none")
+	await _unmount_viewport_session(mobile_vp)
+	return true
+
+
+func test_mobile_multitouch_steer_boost_and_vent_controls() -> bool:
+	var mobile_fake := FakePlatformBridge.new()
+	mobile_fake.device_type = "mobile"
+	var vp: SubViewport = await _mount_viewport_session(mobile_fake, Vector2i(1280, 720))
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "multitouch_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var hud: SiphonRunHud = session.get_hud()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+	var boost_center: Vector2 = hud.get_boost_button().get_global_rect().get_center()
+	var vent_center: Vector2 = hud.get_vent_button().get_global_rect().get_center()
+	var start_pos: Vector2 = rig.global_position
+
+	# Touching open arena + emulated LMB on mobile steers rig and NEVER activates Boost.
+	vp.push_input(_make_touch(0, true, Vector2(260.0, 360.0)))
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, true, Vector2(260.0, 360.0), InputEvent.DEVICE_ID_EMULATION))
+	for _i: int in range(18):
+		await physics_frame
+	assert_lt(rig.global_position.x, start_pos.x - 20.0, "mobile_finger_0_steers_rig_leftward")
+	assert_false(rig.is_boosting(), "mobile_arena_touch_and_emulated_lmb_never_trigger_boost")
+
+	# Simultaneous multi-touch: Finger 1 holds BoostButton while Finger 0 drags left/up.
+	vp.push_input(_make_touch(1, true, boost_center))
+	await process_frame
+	assert_true(rig.is_boosting(), "multitouch_finger_1_on_boost_button_activates_boost")
+	vp.push_input(_make_drag(0, Vector2(220.0, 260.0)))
+
+	var boost_frames: int = 0
+	while rig.get_siphon_heat() < 35.0 and boost_frames < 120:
+		await physics_frame
+		boost_frames += 1
+	assert_ge(rig.get_siphon_heat(), 35.0, "multitouch_boost_builds_siphon_heat")
+	assert_lt(rig.global_position.x, 0.0, "multitouch_boost_does_not_hijack_finger_0_steering")
+
+	# Releasing Finger 1 even dragged off BoostButton stops Boost cleanly.
+	vp.push_input(_make_touch(1, false, boost_center + Vector2(-90.0, -90.0)))
+	await process_frame
+	assert_false(rig.is_boosting(), "multitouch_finger_1_release_stops_boost")
+
+	# Simultaneous multi-touch Vent: Finger 1 taps VentButton while Finger 0 still steers.
+	var vent_events: Array[float] = []
+	rig.heat_vented.connect(func(_o: Vector2, vented: float, _ratio: float, _r: float, _d: float) -> void:
+		vent_events.append(vented)
+	)
+	vp.push_input(_make_touch(1, true, vent_center))
+	vp.push_input(_make_touch(1, false, vent_center))
+	await process_frame
+	assert_eq(vent_events.size(), 1, "multitouch_finger_1_tap_on_vent_triggers_heat_vent_once")
+	assert_eq(rig.get_siphon_heat(), 0.0, "multitouch_vent_dumps_siphon_heat")
+	assert_lt(rig.global_position.x, 0.0, "multitouch_vent_does_not_pull_rig_to_bottom_right")
+
+	# Release Finger 0 and verify platform pause clears active mobile boost.
+	vp.push_input(_make_touch(0, false, Vector2(220.0, 260.0)))
+	vp.push_input(_make_mouse_button(MOUSE_BUTTON_LEFT, false, Vector2(220.0, 260.0), InputEvent.DEVICE_ID_EMULATION))
+	vp.push_input(_make_touch(1, true, boost_center))
+	await process_frame
+	assert_true(rig.is_boosting(), "mobile_boost_active_before_pause")
+	mobile_fake.simulate_pause(true)
+	await process_frame
+	assert_false(rig.is_boosting(), "pause_clears_mobile_boost")
+	mobile_fake.simulate_pause(false)
+	await process_frame
+	assert_false(rig.is_boosting(), "mobile_boost_stays_off_after_pause_until_pressed_again")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_mobile_single_finger_boost_and_vent_button_safety() -> bool:
+	var mobile_fake := FakePlatformBridge.new()
+	mobile_fake.device_type = "mobile"
+	var vp: SubViewport = await _mount_viewport_session(mobile_fake, Vector2i(1280, 720))
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "single_finger_mobile_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var hud: SiphonRunHud = session.get_hud()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+	var boost_center: Vector2 = hud.get_boost_button().get_global_rect().get_center()
+	var vent_center: Vector2 = hud.get_vent_button().get_global_rect().get_center()
+
+	# Single-finger touch over VentButton at 0 heat must NOT steer the rig.
+	var start_pos: Vector2 = rig.global_position
+	vp.push_input(_make_touch(0, true, vent_center))
+	vp.push_input(_make_mouse_motion(vent_center, InputEvent.DEVICE_ID_EMULATION))
+	for _i: int in range(15):
+		await physics_frame
+	assert_lt(rig.global_position.distance_to(start_pos), 1.0, "touch_over_vent_button_does_not_steer_rig")
+	vp.push_input(_make_touch(0, false, vent_center))
+	await process_frame
+
+	# Single-finger touch on BoostButton (dragged off & released) boosts without steering rig.
+	rig.global_position = Vector2(-120.0, 0.0)
+	rig.set_pointer_target(rig.global_position)
+	await physics_frame
+	var pos_before_boost: Vector2 = rig.global_position
+	vp.push_input(_make_touch(0, true, boost_center))
+	var boost_frames: int = 0
+	while rig.get_siphon_heat() < 30.0 and boost_frames < 120:
+		await physics_frame
+		boost_frames += 1
+	assert_true(rig.is_boosting(), "single_finger_boost_button_activates_boost")
+	assert_lt(
+		rig.global_position.distance_to(pos_before_boost),
+		1.0,
+		"single_finger_boost_button_does_not_steer_rig"
+	)
+	vp.push_input(_make_touch(0, false, boost_center + Vector2(-80.0, -80.0)))
+	await process_frame
+	assert_false(rig.is_boosting(), "single_finger_boost_release_off_button_stops_boost")
+
+	# Single-finger tap on VentButton must fire heat_vented exactly ONCE (no double-emit).
+	var vent_events: Array[float] = []
+	rig.heat_vented.connect(func(_o: Vector2, vented: float, _ratio: float, _r: float, _d: float) -> void:
+		vent_events.append(vented)
+	)
+	vp.push_input(_make_touch(0, true, vent_center))
+	vp.push_input(_make_touch(0, false, vent_center))
+	await process_frame
+	assert_eq(vent_events.size(), 1, "single_finger_vent_tap_emits_exactly_once_without_double_fire")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_emulated_mouse_motion_does_not_steer_rig() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "mobile"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "c3_emulated_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+
+	var start_pos: Vector2 = rig.global_position
+	vp.push_input(_make_mouse_motion(Vector2(200.0, 220.0), InputEvent.DEVICE_ID_EMULATION))
+	for _i: int in range(15):
+		await physics_frame
+	assert_lt(
+		rig.global_position.distance_to(start_pos),
+		1.0,
+		"c3_emulated_mouse_motion_never_steers_rig"
+	)
+
+	# Genuine mouse motion (device 0) still steers normally.
+	vp.push_input(_make_mouse_motion(Vector2(200.0, 220.0), 0))
+	for _i: int in range(20):
+		await physics_frame
+	assert_lt(rig.global_position.x, start_pos.x - 20.0, "c3_real_mouse_motion_still_steers_rig")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_hud_clears_consumed_touch_indices_across_transitions() -> bool:
+	# (a) Touch held on WarpButton when run transitions through summary -> restart
+	#     must not leave stale _consumed_touch_indices blocking mouse motion.
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "desktop"
+	var vp: SubViewport = await _mount_viewport_session(fake)
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "c3_transitions_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var hud: SiphonRunHud = session.get_hud()
+	var rig: MiningRig = arena.get_mining_rig()
+	arena.set_auto_pulsar_enabled(false)
+
+	var warp_center: Vector2 = hud.get_warp_button().get_global_rect().get_center()
+	vp.push_input(_make_touch(0, true, warp_center))
+	await process_frame
+
+	# End run and restart without ever receiving a touch-up event for finger 0.
+	session.request_manual_warp()
+	await process_frame
+	session.start_siphon_run()
+	await process_frame
+
+	var pos_after_restart: Vector2 = rig.global_position
+	vp.push_input(_make_mouse_motion(Vector2(220.0, 360.0), 0))
+	for _i: int in range(20):
+		await physics_frame
+	assert_lt(
+		rig.global_position.x,
+		pos_after_restart.x - 20.0,
+		"c3_restart_clears_stale_consumed_touch_indices"
+	)
+
+	# (b) Touch held on mobile BoostButton when device switches to desktop
+	#     must also clear _consumed_touch_indices so mouse steering works immediately.
+	hud.set_device_type("mobile")
+	arena.set_device_type("mobile")
+	await process_frame
+	var boost_center: Vector2 = hud.get_boost_button().get_global_rect().get_center()
+	vp.push_input(_make_touch(1, true, boost_center))
+	await process_frame
+
+	hud.set_device_type("desktop")
+	arena.set_device_type("desktop")
+	await process_frame
+	assert_false(rig.is_boosting(), "c3_device_switch_stops_mobile_boost")
+
+	var pos_after_switch: Vector2 = rig.global_position
+	vp.push_input(_make_mouse_motion(Vector2(1020.0, 360.0), 0))
+	for _i: int in range(25):
+		await physics_frame
+	assert_gt(
+		rig.global_position.x,
+		pos_after_switch.x + 20.0,
+		"c3_device_switch_clears_stale_consumed_touch_indices"
+	)
+
+	await _unmount_viewport_session(vp)
 	return true
