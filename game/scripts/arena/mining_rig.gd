@@ -2,8 +2,7 @@ class_name MiningRig
 extends Node2D
 ## Player-controlled mining rig for Siphon Runs.
 ## Steers with smooth frame-rate-independent inertia toward mouse or single-finger
-## touch input, banks visually without tilting collision nodes, and exposes stat
-## multipliers ready for Siphon Heat, upgrades, and Mutation Perks.
+## touch input and banks visually without tilting collision nodes.
 
 @export var follow_gain: float = 8.0
 @export var max_speed: float = 760.0
@@ -13,18 +12,13 @@ extends Node2D
 @export var base_magnet_radius: float = 150.0
 @export var pickup_radius: float = 28.0
 
-var damage_multiplier: float = 1.0
-var range_multiplier: float = 1.0
-var magnet_multiplier: float = 1.0
-var laser_width_multiplier: float = 1.0
-
 @onready var _rig_visual: Node2D = $RigVisual
 @onready var _thruster_glow: Polygon2D = $RigVisual/ThrusterGlow
 @onready var _laser_glow: Line2D = $LaserGlow
 @onready var _laser_core: Line2D = $LaserCore
 @onready var _laser_impact: Polygon2D = $LaserImpact
 
-var _arena_bounds: Rect2 = Rect2(-460.0, -210.0, 920.0, 470.0)
+var _arena_bounds: Rect2 = Rect2()
 var _pointer_target: Vector2 = Vector2.ZERO
 var _velocity: Vector2 = Vector2.ZERO
 var _active: bool = false
@@ -92,8 +86,9 @@ func reset_for_run(start_world_pos: Vector2) -> void:
 	_velocity = Vector2.ZERO
 	global_position = _clamp_to_bounds(start_world_pos)
 	_pointer_target = global_position
-	_rig_visual.rotation = 0.0
-	_rig_visual.scale = Vector2.ONE
+	if _rig_visual != null:
+		_rig_visual.rotation = 0.0
+		_rig_visual.scale = Vector2.ONE
 	_clear_laser_visuals()
 	reset_physics_interpolation()
 
@@ -108,30 +103,12 @@ func set_active(active: bool) -> void:
 
 func set_paused(paused: bool) -> void:
 	_paused = paused
+	if _paused:
+		_active_touch_index = -1
 
 
 func set_pointer_target(world_pos: Vector2) -> void:
 	_pointer_target = _clamp_to_bounds(world_pos)
-
-
-func get_pointer_target() -> Vector2:
-	return _pointer_target
-
-
-func get_velocity() -> Vector2:
-	return _velocity
-
-
-func get_effective_laser_range() -> float:
-	return base_laser_range * range_multiplier
-
-
-func get_effective_laser_dps() -> float:
-	return base_laser_dps * damage_multiplier
-
-
-func get_effective_magnet_radius() -> float:
-	return base_magnet_radius * magnet_multiplier
 
 
 func update_laser_beam(has_target: bool, target_world_pos: Vector2 = Vector2.ZERO) -> void:
@@ -141,14 +118,17 @@ func update_laser_beam(has_target: bool, target_world_pos: Vector2 = Vector2.ZER
 	var local_end: Vector2 = to_local(target_world_pos)
 	var muzzle := Vector2(0.0, -14.0)
 	var pts := PackedVector2Array([muzzle, local_end])
-	_laser_glow.width = 10.0 * laser_width_multiplier
-	_laser_core.width = 3.5 * laser_width_multiplier
-	_laser_glow.points = pts
-	_laser_core.points = pts
-	_laser_glow.visible = true
-	_laser_core.visible = true
-	_laser_impact.position = local_end
-	_laser_impact.visible = true
+	if _laser_glow != null:
+		_laser_glow.width = 10.0
+		_laser_glow.points = pts
+		_laser_glow.visible = true
+	if _laser_core != null:
+		_laser_core.width = 3.5
+		_laser_core.points = pts
+		_laser_core.visible = true
+	if _laser_impact != null:
+		_laser_impact.position = local_end
+		_laser_impact.visible = true
 
 
 func _clear_laser_visuals() -> void:
@@ -182,6 +162,8 @@ func _screen_to_world(screen_pos: Vector2) -> Vector2:
 
 
 func _clamp_to_bounds(pos: Vector2) -> Vector2:
+	if _arena_bounds.size == Vector2.ZERO:
+		return pos
 	return Vector2(
 		clampf(pos.x, _arena_bounds.position.x, _arena_bounds.end.x),
 		clampf(pos.y, _arena_bounds.position.y, _arena_bounds.end.y)

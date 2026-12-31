@@ -5,12 +5,6 @@ extends PlatformBridge
 ## swap this out behind PlatformServices without touching gameplay code.
 
 var save_path: String = "user://save.json"
-var _initialized: bool = false
-var _audio_enabled: bool = true
-
-
-func init() -> void:
-	_initialized = true
 
 
 func save_data(json_payload: String) -> bool:
@@ -39,31 +33,21 @@ func load_data() -> String:
 	return file.get_as_text()
 
 
-func show_interstitial() -> bool:
-	return false
-
-
-func is_rewarded_supported() -> bool:
-	return false
-
-
-func show_rewarded(_placement_id: String) -> bool:
-	return false
-
-
 func get_device_type() -> String:
-	if OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios"):
+	return resolve_device_type(
+		OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios"),
+		OS.has_feature("web"),
+		OS.has_feature("web_android") or OS.has_feature("web_ios"),
+		DisplayServer.is_touchscreen_available()
+	)
+
+
+static func resolve_device_type(
+	is_mobile_native: bool,
+	is_web: bool,
+	is_web_mobile: bool,
+	has_touchscreen: bool
+) -> String:
+	if is_mobile_native or is_web_mobile or (is_web and has_touchscreen):
 		return "mobile"
 	return "desktop"
-
-
-func get_language() -> String:
-	return "en"
-
-
-func is_audio_enabled() -> bool:
-	return _audio_enabled
-
-
-func is_external_links_allowed() -> bool:
-	return true

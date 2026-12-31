@@ -6,6 +6,9 @@ extends CanvasLayer
 signal warp_requested()
 signal restart_requested()
 
+const TIMER_WARNING_THRESHOLD: float = 8.0
+const TIMER_WARNING_COLOR: Color = Color(1.0, 0.68, 0.34, 1.0)
+
 @onready var _hud_root: Control = $HudRoot
 @onready var _shards_label: Label = %ShardsLabel
 @onready var _timer_label: Label = %TimerLabel
@@ -16,41 +19,90 @@ signal restart_requested()
 @onready var _restart_button: Button = %RestartButton
 @onready var _pause_overlay: Control = %PauseOverlay
 
+var _is_paused: bool = false
+var _in_summary: bool = false
+var _last_shards_displayed: int = -1
+var _last_timer_text: String = ""
+var _timer_warning_active: bool = false
+var _consumed_touch_indices: Dictionary[int, bool] = {}
+
 
 func _ready() -> void:
 	_apply_scifi_theme()
 	_warp_button.pressed.connect(_on_warp_pressed)
 	_restart_button.pressed.connect(_on_restart_pressed)
+	_connect_pointer_blocking(_warp_button)
+	_connect_pointer_blocking(_restart_button)
+	_connect_pointer_blocking(_summary_overlay)
+	_connect_pointer_blocking(_pause_overlay)
 	show_active_run()
 	set_paused_visible(false)
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			if _is_point_on_blocking_hud(touch.position):
+				_consumed_touch_indices[touch.index] = true
+				_mark_input_handled()
+		elif _consumed_touch_indices.has(touch.index):
+			_consumed_touch_indices.erase(touch.index)
+			_mark_input_handled()
+		return
+
+	if event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if _consumed_touch_indices.has(drag.index) or _is_point_on_blocking_hud(drag.position):
+			_mark_input_handled()
+		return
+
+	if event is InputEventMouseMotion:
+		var motion := event as InputEventMouseMotion
+		if not _consumed_touch_indices.is_empty() or _is_point_on_blocking_hud(motion.position):
+			_mark_input_handled()
+
+
 func set_star_shards(total: int) -> void:
-	if _shards_label != null:
-		_shards_label.text = "STAR SHARDS: %d" % total
+	if _shards_label == null or total == _last_shards_displayed:
+		return
+	_last_shards_displayed = total
+	_shards_label.text = "STAR SHARDS: %d" % total
 
 
 func set_time_remaining(remaining: float, _total: float = 35.0) -> void:
 	if _timer_label == null:
 		return
 	var clamped: float = maxf(0.0, remaining)
-	_timer_label.text = "%.1fs" % clamped
-	if clamped <= 8.0:
-		_timer_label.add_theme_color_override("font_color", Color(1.0, 0.68, 0.34, 1.0))
-	else:
-		_timer_label.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0, 1.0))
+	var formatted: String = "%.1fs" % clamped
+	if formatted != _last_timer_text:
+		_last_timer_text = formatted
+		_timer_label.text = formatted
+	var should_warn: bool = clamped <= TIMER_WARNING_THRESHOLD
+	if should_warn != _timer_warning_active:
+		_timer_warning_active = should_warn
+		if should_warn:
+			_timer_label.add_theme_color_override("font_color", TIMER_WARNING_COLOR)
+		else:
+			_timer_label.remove_theme_color_override("font_color")
 
 
 func show_active_run() -> void:
+	_in_summary = false
 	if _summary_overlay != null:
 		_summary_overlay.visible = false
+	if _restart_button != null:
+		_restart_button.disabled = true
+		_restart_button.release_focus()
 	if _warp_button != null:
-		_warp_button.disabled = false
+		_warp_button.disabled = _is_paused
 
 
 func show_run_summary(result: SiphonRunResult) -> void:
+	_in_summary = true
 	if _warp_button != null:
 		_warp_button.disabled = true
+		_warp_button.release_focus()
 	if _summary_reason_label != null:
 		_summary_reason_label.text = _format_end_reason(result.end_reason)
 	if _summary_shards_label != null:
@@ -58,12 +110,40 @@ func show_run_summary(result: SiphonRunResult) -> void:
 	if _summary_overlay != null:
 		_summary_overlay.visible = true
 	if _restart_button != null:
-		_restart_button.grab_focus()
+		_restart_button.disabled = _is_paused
+		if not _is_paused:
+			_restart_button.grab_focus()
 
 
 func set_paused_visible(paused: bool) -> void:
+	_is_paused = paused
 	if _pause_overlay != null:
 		_pause_overlay.visible = paused
+	if paused:
+		_consumed_touch_indices.clear()
+		if _warp_button != null:
+			_warp_button.disabled = true
+			_warp_button.release_focus()
+		if _restart_button != null:
+			_restart_button.disabled = true
+			_restart_button.release_focus()
+		var vp: Viewport = get_viewport()
+		if vp != null:
+			var owner_ctrl: Control = vp.gui_get_focus_owner()
+			if owner_ctrl != null and _hud_root != null and _hud_root.is_ancestor_of(owner_ctrl):
+				owner_ctrl.release_focus()
+	else:
+		if _in_summary:
+			if _warp_button != null:
+				_warp_button.disabled = true
+			if _restart_button != null:
+				_restart_button.disabled = false
+				_restart_button.grab_focus()
+		else:
+			if _warp_button != null:
+				_warp_button.disabled = false
+			if _restart_button != null:
+				_restart_button.disabled = true
 
 
 func get_hud_root() -> Control:
@@ -98,13 +178,47 @@ func _on_restart_pressed() -> void:
 	restart_requested.emit()
 
 
-func _format_end_reason(reason: String) -> String:
+func _connect_pointer_blocking(ctrl: Control) -> void:
+	if ctrl != null and not ctrl.gui_input.is_connected(_on_blocking_control_gui_input):
+		ctrl.gui_input.connect(_on_blocking_control_gui_input)
+
+
+func _on_blocking_control_gui_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			_consumed_touch_indices[touch.index] = true
+		else:
+			_consumed_touch_indices.erase(touch.index)
+
+
+func _is_point_on_blocking_hud(pos: Vector2) -> bool:
+	if _pause_overlay != null and _pause_overlay.is_visible_in_tree():
+		return true
+	if _summary_overlay != null and _summary_overlay.is_visible_in_tree():
+		return true
+	if _warp_button != null and _warp_button.is_visible_in_tree() and not _warp_button.disabled:
+		if _warp_button.get_global_rect().has_point(pos):
+			return true
+	if _restart_button != null and _restart_button.is_visible_in_tree() and not _restart_button.disabled:
+		if _restart_button.get_global_rect().has_point(pos):
+			return true
+	return false
+
+
+func _mark_input_handled() -> void:
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		vp.set_input_as_handled()
+
+
+func _format_end_reason(reason: SiphonRunResult.EndReason) -> String:
 	match reason:
-		"manual_warp":
+		SiphonRunResult.EndReason.MANUAL_WARP:
 			return "Manual Warp to Orbital Station"
-		"timer_expired":
+		SiphonRunResult.EndReason.TIMER_EXPIRED:
 			return "Siphon Run Timer Complete"
-		"shield_depleted":
+		SiphonRunResult.EndReason.SHIELD_DEPLETED:
 			return "Emergency Warp (100% Star Shards Safe)"
 		_:
 			return "Siphon Run Complete"
@@ -112,7 +226,7 @@ func _format_end_reason(reason: String) -> String:
 
 func _apply_scifi_theme() -> void:
 	var hud_theme := Theme.new()
-	hud_theme.default_font_size = 18
+	hud_theme.default_font_size = 24
 
 	var panel_box := StyleBoxFlat.new()
 	panel_box.bg_color = Color(0.06, 0.09, 0.16, 0.86)
@@ -153,6 +267,6 @@ func _apply_scifi_theme() -> void:
 	hud_theme.set_stylebox("disabled", "Button", btn_disabled)
 	hud_theme.set_color("font_color", "Button", Color(0.94, 0.99, 1.0, 1.0))
 	hud_theme.set_color("font_hover_color", "Button", Color(1.0, 1.0, 1.0, 1.0))
-	hud_theme.set_color("font_color", "Label", Color(0.88, 0.96, 1.0, 1.0))
+	hud_theme.set_color("font_color", "Label", Color(0.92, 0.97, 1.0, 1.0))
 
 	_hud_root.theme = hud_theme

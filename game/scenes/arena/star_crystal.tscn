@@ -30,14 +30,16 @@ polygon = PackedVector2Array(0, -17, 9, -6, 6, 8, -4, 10, -10, -4)
 color = Color(1, 0.98, 0.9, 0.95)
 polygon = PackedVector2Array(-1, -10, 4, -3, -1, 3, -5, -3)
 
-[node name="HpBarBg" type="Polygon2D" parent="CrystalVisual"]
+[node name="HpBarBg" type="Polygon2D" parent="."]
 visible = false
+z_index = 2
 position = Vector2(-18, -32)
 color = Color(0.06, 0.08, 0.14, 0.85)
 polygon = PackedVector2Array(0, 0, 36, 0, 36, 5, 0, 5)
 
-[node name="HpBarFill" type="Polygon2D" parent="CrystalVisual"]
+[node name="HpBarFill" type="Polygon2D" parent="."]
 visible = false
+z_index = 3
 position = Vector2(-18, -32)
 color = Color(0.35, 0.95, 1, 0.95)
 polygon = PackedVector2Array(0, 0, 36, 0, 36, 5, 0, 5)

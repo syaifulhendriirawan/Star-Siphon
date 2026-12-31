@@ -5,17 +5,20 @@ extends Area2D
 
 signal shattered(world_pos: Vector2, shard_count: int)
 
+const HIT_FLASH_DURATION: float = 0.09
+
 @export var max_hp: float = 42.0
 @export var shard_reward: int = 3
 @export var drift_spin_speed: float = 0.28
 
 @onready var _visual: Node2D = $CrystalVisual
 @onready var _outer_body: Polygon2D = $CrystalVisual/OuterBody
-@onready var _hp_bar_bg: Polygon2D = $CrystalVisual/HpBarBg
-@onready var _hp_bar_fill: Polygon2D = $CrystalVisual/HpBarFill
+@onready var _hp_bar_bg: Polygon2D = $HpBarBg
+@onready var _hp_bar_fill: Polygon2D = $HpBarFill
 
 var _hp: float = 42.0
 var _broken: bool = false
+var _paused: bool = false
 var _flash_timer: float = 0.0
 var _base_body_color: Color = Color(0.95, 0.66, 0.24, 1.0)
 
@@ -28,26 +31,31 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if _broken or _visual == null:
+	if _broken or _paused or _visual == null:
 		return
 	_visual.rotation += drift_spin_speed * delta
 	if _flash_timer > 0.0:
 		_flash_timer = maxf(0.0, _flash_timer - delta)
-		var pulse: float = 1.0 + (_flash_timer / 0.09) * 0.12
+		var flash_ratio: float = minf(1.0, _flash_timer / HIT_FLASH_DURATION)
+		var pulse: float = 1.0 + flash_ratio * 0.12
 		_visual.scale = Vector2(pulse, pulse)
 		if _outer_body != null:
-			_outer_body.color = _base_body_color.lerp(Color(1.0, 0.98, 0.88, 1.0), minf(1.0, _flash_timer / 0.09))
+			_outer_body.color = _base_body_color.lerp(Color(1.0, 0.98, 0.88, 1.0), flash_ratio)
 	else:
 		_visual.scale = Vector2.ONE
 		if _outer_body != null:
 			_outer_body.color = _base_body_color
 
 
+func set_paused(paused: bool) -> void:
+	_paused = paused
+
+
 func apply_damage(amount: float) -> bool:
 	if _broken or amount <= 0.0:
 		return false
 	_hp = maxf(0.0, _hp - amount)
-	_flash_timer = 0.09
+	_flash_timer = HIT_FLASH_DURATION
 	_update_hp_visual()
 	if _hp <= 0.0:
 		_broken = true

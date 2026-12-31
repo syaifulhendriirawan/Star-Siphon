@@ -18,6 +18,7 @@ var init_count: int = 0
 var game_ready_count: int = 0
 var gameplay_start_count: int = 0
 var gameplay_stop_count: int = 0
+var lifecycle_events: Array[String] = []
 var saved_payloads: Array[String] = []
 var interstitial_calls: int = 0
 var rewarded_calls: Array[String] = []
@@ -29,14 +30,17 @@ func init() -> void:
 
 func notify_game_ready() -> void:
 	game_ready_count += 1
+	lifecycle_events.append("game_ready")
 
 
 func notify_gameplay_start() -> void:
 	gameplay_start_count += 1
+	lifecycle_events.append("gameplay_start")
 
 
 func notify_gameplay_stop() -> void:
 	gameplay_stop_count += 1
+	lifecycle_events.append("gameplay_stop")
 
 
 func save_data(json_payload: String) -> bool:

@@ -1,15 +1,19 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/arena/siphon_run_arena.gd" id="1_arena"]
 [ext_resource type="PackedScene" path="res://scenes/arena/mining_rig.tscn" id="2_rig"]
+[ext_resource type="Script" path="res://scripts/arena/nebula_backdrop.gd" id="3_backdrop"]
 
 [node name="SiphonRunArena" type="Node2D"]
 script = ExtResource("1_arena")
 
-[node name="BackdropFar" type="Node2D" parent="."]
+[node name="NebulaBackdrop" type="Node2D" parent="."]
+script = ExtResource("3_backdrop")
+
+[node name="BackdropFar" type="Node2D" parent="NebulaBackdrop"]
 z_index = -20
 
-[node name="BackdropMid" type="Node2D" parent="."]
+[node name="BackdropMid" type="Node2D" parent="NebulaBackdrop"]
 z_index = -10
 
 [node name="BoundsOutline" type="Line2D" parent="."]
