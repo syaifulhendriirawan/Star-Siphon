@@ -189,59 +189,6 @@ layout_mode = 2
 focus_mode = 0
 text = "BOOST"
 
-[node name="SummaryOverlay" type="CenterContainer" parent="HudRoot"]
-unique_name_in_owner = true
-visible = false
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-mouse_filter = 0
-
-[node name="SummaryPanel" type="PanelContainer" parent="HudRoot/SummaryOverlay"]
-custom_minimum_size = Vector2(360, 0)
-layout_mode = 2
-
-[node name="SummaryMargin" type="MarginContainer" parent="HudRoot/SummaryOverlay/SummaryPanel"]
-layout_mode = 2
-theme_override_constants/margin_left = 20
-theme_override_constants/margin_top = 18
-theme_override_constants/margin_right = 20
-theme_override_constants/margin_bottom = 18
-
-[node name="SummaryBox" type="VBoxContainer" parent="HudRoot/SummaryOverlay/SummaryPanel/SummaryMargin"]
-layout_mode = 2
-theme_override_constants/separation = 14
-
-[node name="SummaryTitle" type="Label" parent="HudRoot/SummaryOverlay/SummaryPanel/SummaryMargin/SummaryBox"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 28
-text = "SIPHON RUN COMPLETE"
-horizontal_alignment = 1
-
-[node name="SummaryReasonLabel" type="Label" parent="HudRoot/SummaryOverlay/SummaryPanel/SummaryMargin/SummaryBox"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 22
-text = "Manual Warp to Orbital Station"
-horizontal_alignment = 1
-
-[node name="SummaryShardsLabel" type="Label" parent="HudRoot/SummaryOverlay/SummaryPanel/SummaryMargin/SummaryBox"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 24
-text = "Star Shards Harvested: 0"
-horizontal_alignment = 1
-
-[node name="RestartButton" type="Button" parent="HudRoot/SummaryOverlay/SummaryPanel/SummaryMargin/SummaryBox"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(260, 52)
-layout_mode = 2
-size_flags_horizontal = 4
-text = "Launch Siphon Run"
-
 [node name="PauseOverlay" type="CenterContainer" parent="HudRoot"]
 unique_name_in_owner = true
 visible = false

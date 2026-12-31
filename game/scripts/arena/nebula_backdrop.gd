@@ -3,6 +3,13 @@ extends Node2D
 ## Procedural Layered 2.5D placeholder nebula backdrop with two-depth starfield
 ## parallax so 16:9, ultrawide, and 1:1 viewports fill seamlessly without black bars.
 
+# Align depletion tint/dimming with shaders/nebula_depletion.gdshader.
+const DEPLETED_ASH_COLOR: Color = Color(0.035, 0.04, 0.065, 1.0)
+const DEPLETED_CLOUD_DIM: float = 0.24
+const DEPLETED_CLOUD_BLEND: float = 0.68
+const DEPLETED_STAR_DIM: float = 0.26 / 0.55
+
+
 class NebulaCloudSpec:
 	var pos: Vector2
 	var radius_x: float
@@ -20,6 +27,11 @@ class NebulaCloudSpec:
 @onready var _backdrop_mid: Node2D = $BackdropMid
 
 var _built: bool = false
+var _depletion: float = 0.0
+var _clouds: Array[Polygon2D] = []
+var _cloud_base_colors: Array[Color] = []
+var _stars: Array[Polygon2D] = []
+var _star_base_colors: Array[Color] = []
 
 
 func build(seed_value: int) -> void:
@@ -51,6 +63,8 @@ func build(seed_value: int) -> void:
 		cloud.color = spec.color
 		cloud.polygon = _make_ellipse_polygon(spec.radius_x, spec.radius_y, 18)
 		_backdrop_far.add_child(cloud)
+		_clouds.append(cloud)
+		_cloud_base_colors.append(spec.color)
 
 	var star_rng := RandomNumberGenerator.new()
 	star_rng.seed = seed_value + 101
@@ -75,6 +89,37 @@ func build(seed_value: int) -> void:
 			_backdrop_mid.add_child(star)
 		else:
 			_backdrop_far.add_child(star)
+		_stars.append(star)
+		_star_base_colors.append(star.color)
+	_apply_depletion()
+
+
+func set_depletion(ratio: float) -> void:
+	_depletion = clampf(ratio, 0.0, 1.0)
+	_apply_depletion()
+
+
+func get_depletion() -> float:
+	return _depletion
+
+
+func _apply_depletion() -> void:
+	var dim_cloud: float = lerpf(1.0, DEPLETED_CLOUD_DIM, _depletion)
+	for i: int in range(_clouds.size()):
+		var cloud: Polygon2D = _clouds[i]
+		if not is_instance_valid(cloud):
+			continue
+		var base: Color = _cloud_base_colors[i]
+		var tinted: Color = base.lerp(DEPLETED_ASH_COLOR, _depletion * DEPLETED_CLOUD_BLEND)
+		tinted.a = base.a * dim_cloud
+		cloud.color = tinted
+	var dim_star: float = lerpf(1.0, DEPLETED_STAR_DIM, _depletion)
+	for i: int in range(_stars.size()):
+		var star: Polygon2D = _stars[i]
+		if not is_instance_valid(star):
+			continue
+		var base: Color = _star_base_colors[i]
+		star.color = Color(base.r, base.g, base.b, base.a * dim_star)
 
 
 func update_parallax(rig_offset: Vector2) -> void:

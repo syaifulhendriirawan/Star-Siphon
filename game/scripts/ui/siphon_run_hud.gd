@@ -11,7 +11,6 @@ enum HeatVisualState {
 }
 
 signal warp_requested()
-signal restart_requested()
 signal boost_held_changed(held: bool)
 signal heat_vent_requested()
 
@@ -19,12 +18,14 @@ const TIMER_WARNING_THRESHOLD: float = 8.0
 const SHIELD_WARNING_RATIO: float = 0.35
 
 const TIMER_WARNING_COLOR: Color = Color(1.0, 0.68, 0.34, 1.0)
-const SHIELD_WARNING_COLOR: Color = Color(1.0, 0.44, 0.34, 1.0)
-const HEAT_READY_COLOR: Color = Color(1.0, 0.78, 0.32, 1.0)
-const HEAT_OVERHEAT_COLOR: Color = Color(1.0, 0.40, 0.28, 1.0)
+const SHIELD_WARNING_COLOR: Color = ScifiTheme.SHIELD_WARNING_COLOR
+const HEAT_READY_COLOR: Color = ScifiTheme.HEAT_READY_COLOR
+const HEAT_OVERHEAT_COLOR: Color = ScifiTheme.HEAT_OVERHEAT_COLOR
 const VENT_BUTTON_IDLE_MODULATE: Color = Color(0.72, 0.78, 0.86, 0.80)
 
 @onready var _hud_root: Control = $HudRoot
+@onready var _top_margin: Control = $HudRoot/TopMargin
+@onready var _bottom_margin: Control = $HudRoot/BottomMargin
 @onready var _shards_label: Label = %ShardsLabel
 @onready var _timer_label: Label = %TimerLabel
 @onready var _warp_button: Button = %WarpButton
@@ -38,14 +39,10 @@ const VENT_BUTTON_IDLE_MODULATE: Color = Color(0.72, 0.78, 0.86, 0.80)
 @onready var _mobile_controls_box: Control = %MobileControlsBox
 @onready var _vent_button: Button = %VentButton
 @onready var _boost_button: Button = %BoostButton
-@onready var _summary_overlay: Control = %SummaryOverlay
-@onready var _summary_reason_label: Label = %SummaryReasonLabel
-@onready var _summary_shards_label: Label = %SummaryShardsLabel
-@onready var _restart_button: Button = %RestartButton
 @onready var _pause_overlay: Control = %PauseOverlay
 
 var _is_paused: bool = false
-var _in_summary: bool = false
+var _in_station_mode: bool = false
 var _device_type: String = "desktop"
 var _last_shards_displayed: int = -1
 var _last_timer_text: String = ""
@@ -67,15 +64,12 @@ var _heat_overheat_fill: StyleBoxFlat = null
 func _ready() -> void:
 	_apply_scifi_theme()
 	_warp_button.pressed.connect(_on_warp_pressed)
-	_restart_button.pressed.connect(_on_restart_pressed)
 	_boost_button.button_down.connect(_on_boost_button_down)
 	_boost_button.button_up.connect(_on_boost_button_up)
 	_vent_button.pressed.connect(_on_vent_button_pressed)
 	_connect_pointer_blocking(_warp_button)
 	_connect_pointer_blocking(_boost_button)
 	_connect_pointer_blocking(_vent_button)
-	_connect_pointer_blocking(_restart_button)
-	_connect_pointer_blocking(_summary_overlay)
 	_connect_pointer_blocking(_pause_overlay)
 	if _vent_button != null:
 		_vent_button.modulate = VENT_BUTTON_IDLE_MODULATE
@@ -244,22 +238,22 @@ func set_siphon_heat(
 
 
 func show_active_run() -> void:
-	_in_summary = false
+	_in_station_mode = false
 	_clear_mobile_touch_states()
-	if _summary_overlay != null:
-		_summary_overlay.visible = false
+	if _top_margin != null:
+		_top_margin.visible = true
+	if _bottom_margin != null:
+		_bottom_margin.visible = true
 	_sync_button_states()
 
 
-func show_run_summary(result: SiphonRunResult) -> void:
-	_in_summary = true
+func show_station_mode() -> void:
+	_in_station_mode = true
 	_clear_mobile_touch_states()
-	if _summary_reason_label != null:
-		_summary_reason_label.text = _format_end_reason(result.end_reason)
-	if _summary_shards_label != null:
-		_summary_shards_label.text = "Star Shards Harvested: %d" % result.star_shards_collected
-	if _summary_overlay != null:
-		_summary_overlay.visible = true
+	if _top_margin != null:
+		_top_margin.visible = false
+	if _bottom_margin != null:
+		_bottom_margin.visible = false
 	_sync_button_states()
 
 
@@ -278,10 +272,6 @@ func get_hud_root() -> Control:
 
 func get_warp_button() -> Button:
 	return _warp_button
-
-
-func get_restart_button() -> Button:
-	return _restart_button
 
 
 func get_shards_label() -> Label:
@@ -308,12 +298,8 @@ func get_vent_button() -> Button:
 	return _vent_button
 
 
-func is_summary_visible() -> bool:
-	return _summary_overlay != null and _summary_overlay.visible
-
-
-func get_summary_reason_text() -> String:
-	return _summary_reason_label.text if _summary_reason_label != null else ""
+func is_station_mode() -> bool:
+	return _in_station_mode
 
 
 func is_desktop_hint_visible() -> bool:
@@ -377,8 +363,7 @@ func has_any_heat_override() -> bool:
 
 
 func _sync_button_states() -> void:
-	var run_buttons_disabled: bool = _is_paused or _in_summary
-	var restart_disabled: bool = _is_paused or not _in_summary
+	var run_buttons_disabled: bool = _is_paused or _in_station_mode
 	if _warp_button != null:
 		_warp_button.disabled = run_buttons_disabled
 		if run_buttons_disabled:
@@ -387,13 +372,7 @@ func _sync_button_states() -> void:
 		_boost_button.disabled = run_buttons_disabled
 	if _vent_button != null:
 		_vent_button.disabled = run_buttons_disabled
-	if _restart_button != null:
-		_restart_button.disabled = restart_disabled
-		if restart_disabled:
-			_restart_button.release_focus()
-		else:
-			_restart_button.grab_focus()
-	if restart_disabled:
+	if run_buttons_disabled:
 		_release_hud_focus()
 
 
@@ -401,12 +380,8 @@ func _on_warp_pressed() -> void:
 	warp_requested.emit()
 
 
-func _on_restart_pressed() -> void:
-	restart_requested.emit()
-
-
 func _on_boost_button_down() -> void:
-	if _device_type != "mobile" or _is_paused or _in_summary:
+	if _device_type != "mobile" or _is_paused or _in_station_mode:
 		return
 	_boost_button_down = true
 	_sync_mobile_boost()
@@ -418,13 +393,13 @@ func _on_boost_button_up() -> void:
 
 
 func _on_vent_button_pressed() -> void:
-	if _device_type != "mobile" or _is_paused or _in_summary:
+	if _device_type != "mobile" or _is_paused or _in_station_mode:
 		return
 	_emit_heat_vent_once()
 
 
 func _handle_mobile_button_touch_down(touch: InputEventScreenTouch) -> bool:
-	if _device_type != "mobile" or _is_paused or _in_summary:
+	if _device_type != "mobile" or _is_paused or _in_station_mode:
 		return false
 	if _boost_button != null and _boost_button.is_visible_in_tree() and not _boost_button.disabled:
 		if _boost_button.get_global_rect().has_point(touch.position):
@@ -455,7 +430,7 @@ func _handle_mobile_button_touch_up(touch: InputEventScreenTouch) -> bool:
 		_vent_touch_indices.erase(touch.index)
 		_consumed_touch_indices.erase(touch.index)
 		_mark_input_handled()
-		if _device_type == "mobile" and not _is_paused and not _in_summary:
+		if _device_type == "mobile" and not _is_paused and not _in_station_mode:
 			if _vent_button != null and _vent_button.is_visible_in_tree() and not _vent_button.disabled:
 				if _vent_button.get_global_rect().has_point(touch.position):
 					_emit_heat_vent_once()
@@ -475,7 +450,7 @@ func _sync_mobile_boost() -> void:
 	var should_boost: bool = (
 		_device_type == "mobile"
 		and not _is_paused
-		and not _in_summary
+		and not _in_station_mode
 		and (not _boost_touch_indices.is_empty() or _boost_button_down)
 	)
 	if should_boost != _mobile_boost_emitted:
@@ -508,8 +483,8 @@ func _on_blocking_control_gui_input(event: InputEvent) -> void:
 func _is_point_on_blocking_hud(pos: Vector2) -> bool:
 	if _pause_overlay != null and _pause_overlay.is_visible_in_tree():
 		return true
-	if _summary_overlay != null and _summary_overlay.is_visible_in_tree():
-		return true
+	if _in_station_mode:
+		return false
 	if _warp_button != null and _warp_button.is_visible_in_tree() and not _warp_button.disabled:
 		if _warp_button.get_global_rect().has_point(pos):
 			return true
@@ -518,9 +493,6 @@ func _is_point_on_blocking_hud(pos: Vector2) -> bool:
 			return true
 	if _vent_button != null and _vent_button.is_visible_in_tree() and not _vent_button.disabled:
 		if _vent_button.get_global_rect().has_point(pos):
-			return true
-	if _restart_button != null and _restart_button.is_visible_in_tree() and not _restart_button.disabled:
-		if _restart_button.get_global_rect().has_point(pos):
 			return true
 	return false
 
@@ -540,85 +512,9 @@ func _release_hud_focus() -> void:
 		owner_ctrl.release_focus()
 
 
-func _format_end_reason(reason: SiphonRunResult.EndReason) -> String:
-	match reason:
-		SiphonRunResult.EndReason.MANUAL_WARP:
-			return "Manual Warp to Orbital Station"
-		SiphonRunResult.EndReason.TIMER_EXPIRED:
-			return "Siphon Run Timer Complete"
-		SiphonRunResult.EndReason.SHIELD_DEPLETED:
-			return "Emergency Warp (100% Star Shards Safe)"
-		_:
-			return "Siphon Run Complete"
-
-
 func _apply_scifi_theme() -> void:
-	var hud_theme := Theme.new()
-	hud_theme.default_font_size = 24
-	hud_theme.set_type_variation(&"HudCompactLabel", &"Label")
-	hud_theme.set_font_size("font_size", "HudCompactLabel", 20)
-
-	var panel_box := StyleBoxFlat.new()
-	panel_box.bg_color = Color(0.06, 0.09, 0.16, 0.86)
-	panel_box.border_color = Color(0.28, 0.78, 0.94, 0.65)
-	panel_box.set_border_width_all(2)
-	panel_box.set_corner_radius_all(6)
-	panel_box.content_margin_left = 14.0
-	panel_box.content_margin_right = 14.0
-	panel_box.content_margin_top = 8.0
-	panel_box.content_margin_bottom = 8.0
-	hud_theme.set_stylebox("panel", "PanelContainer", panel_box)
-
-	var bar_bg := StyleBoxFlat.new()
-	bar_bg.bg_color = Color(0.05, 0.08, 0.14, 0.92)
-	bar_bg.border_color = Color(0.24, 0.44, 0.58, 0.70)
-	bar_bg.set_border_width_all(1)
-	bar_bg.set_corner_radius_all(4)
-
-	var bar_fill := StyleBoxFlat.new()
-	bar_fill.bg_color = Color(0.28, 0.86, 1.0, 0.95)
-	bar_fill.set_corner_radius_all(3)
-
-	_shield_warning_fill = bar_fill.duplicate() as StyleBoxFlat
-	_shield_warning_fill.bg_color = SHIELD_WARNING_COLOR
-
-	_heat_ready_fill = bar_fill.duplicate() as StyleBoxFlat
-	_heat_ready_fill.bg_color = HEAT_READY_COLOR
-
-	_heat_overheat_fill = bar_fill.duplicate() as StyleBoxFlat
-	_heat_overheat_fill.bg_color = HEAT_OVERHEAT_COLOR
-
-	hud_theme.set_stylebox("background", "ProgressBar", bar_bg)
-	hud_theme.set_stylebox("fill", "ProgressBar", bar_fill)
-
-	var btn_normal := StyleBoxFlat.new()
-	btn_normal.bg_color = Color(0.10, 0.22, 0.34, 0.92)
-	btn_normal.border_color = Color(0.35, 0.88, 1.0, 0.85)
-	btn_normal.set_border_width_all(2)
-	btn_normal.set_corner_radius_all(6)
-	btn_normal.content_margin_left = 16.0
-	btn_normal.content_margin_right = 16.0
-	btn_normal.content_margin_top = 8.0
-	btn_normal.content_margin_bottom = 8.0
-
-	var btn_hover := btn_normal.duplicate() as StyleBoxFlat
-	btn_hover.bg_color = Color(0.15, 0.34, 0.50, 0.98)
-	btn_hover.border_color = Color(0.60, 0.96, 1.0, 1.0)
-
-	var btn_pressed := btn_normal.duplicate() as StyleBoxFlat
-	btn_pressed.bg_color = Color(0.07, 0.16, 0.26, 0.98)
-
-	var btn_disabled := btn_normal.duplicate() as StyleBoxFlat
-	btn_disabled.bg_color = Color(0.08, 0.10, 0.15, 0.60)
-	btn_disabled.border_color = Color(0.30, 0.38, 0.48, 0.45)
-
-	hud_theme.set_stylebox("normal", "Button", btn_normal)
-	hud_theme.set_stylebox("hover", "Button", btn_hover)
-	hud_theme.set_stylebox("focus", "Button", btn_hover)
-	hud_theme.set_stylebox("pressed", "Button", btn_pressed)
-	hud_theme.set_stylebox("disabled", "Button", btn_disabled)
-	hud_theme.set_color("font_color", "Button", Color(0.94, 0.99, 1.0, 1.0))
-	hud_theme.set_color("font_hover_color", "Button", Color(1.0, 1.0, 1.0, 1.0))
-	hud_theme.set_color("font_color", "Label", Color(0.92, 0.97, 1.0, 1.0))
-
-	_hud_root.theme = hud_theme
+	var built: ScifiTheme.ThemeBundle = ScifiTheme.build_hud_theme()
+	_shield_warning_fill = built.shield_warning_fill
+	_heat_ready_fill = built.heat_ready_fill
+	_heat_overheat_fill = built.heat_overheat_fill
+	_hud_root.theme = built.theme
