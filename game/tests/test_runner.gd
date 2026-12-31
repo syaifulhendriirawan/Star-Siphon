@@ -1,27 +1,63 @@
 # Headless SceneTree test runner for Star-Siphon (Working Title).
 # Run:
 #   godot --headless --path game --script res://tests/test_runner.gd
-# Failure-detection self-check (must exit 1):
-#   godot --headless --path game --script res://tests/test_runner.gd -- --self-test-fail
+#   pwsh -File game/tests/run_tests.ps1
+# Options (passed after `--`):
+#   --help            Print usage and exit 0 immediately.
+#   --self-test-fail  Trigger one intentional failure and exit 1.
+#   --filter=<text>   Run only test functions whose name contains <text>.
 extends SceneTree
+
+const WATCHDOG_TIMEOUT_SEC: float = 60.0
 
 var passed: int = 0
 var failed: int = 0
+var _finished: bool = false
 
 
 func _initialize() -> void:
-	await _run_all()
+	var user_args: PackedStringArray = OS.get_cmdline_user_args()
+	if "--help" in user_args or "-h" in user_args:
+		print("Usage: godot --headless --path game --script res://tests/test_runner.gd [-- --help | --self-test-fail | --filter=<name>]")
+		_finished = true
+		quit(0)
+		return
+
+	_arm_watchdog(WATCHDOG_TIMEOUT_SEC)
+	await _run_all(user_args)
+	if _finished:
+		return
 	await process_frame
+	_finished = true
 	print("Results: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
 
-func _run_all() -> void:
+func _arm_watchdog(timeout_sec: float) -> void:
+	var timer: SceneTreeTimer = create_timer(timeout_sec)
+	timer.timeout.connect(_on_watchdog_timeout, CONNECT_ONE_SHOT)
+
+
+func _on_watchdog_timeout() -> void:
+	if _finished:
+		return
+	_finished = true
+	failed += 1
+	push_error("FAIL test_runner_watchdog_timeout: exceeded %.0fs limit" % WATCHDOG_TIMEOUT_SEC)
+	print("Results: %d passed, %d failed" % [passed, failed])
+	quit(1)
+
+
+func _run_all(user_args: PackedStringArray) -> void:
 	await process_frame
-	var user_args: PackedStringArray = OS.get_cmdline_user_args()
 	if "--self-test-fail" in user_args:
 		assert_eq(1, 2, "self_test_intentional_failure")
 		return
+
+	var filter_text: String = ""
+	for arg: String in user_args:
+		if arg.begins_with("--filter="):
+			filter_text = arg.substr("--filter=".length()).strip_edges()
 
 	var tests: Array[String] = [
 		"test_project_web_compatibility_config",
@@ -43,10 +79,17 @@ func _run_all() -> void:
 		"test_responsive_hud_layout_16_9_and_1_1",
 		"test_no_dead_connections_and_architecture_boundaries",
 	]
+	var executed_count: int = 0
 	for test_name: String in tests:
+		if not filter_text.is_empty() and not test_name.contains(filter_text):
+			continue
+		executed_count += 1
 		if await call(test_name) != true:
 			failed += 1
 			push_error("FAIL %s: did not finish cleanly (runtime error or returned false)" % test_name)
+	if executed_count == 0:
+		failed += 1
+		push_error("FAIL test_filter_matched_nothing: no test matched --filter=%s" % filter_text)
 
 
 func assert_true(condition: bool, label: String) -> void:

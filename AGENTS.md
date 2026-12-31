@@ -22,3 +22,11 @@ Default five canonical roles (`needs-triage`, `needs-info`, `ready-for-agent`, `
 ### Domain docs
 
 Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+### Godot 4.8 headless testing & CLI guardrails
+
+- Run the headless test suite via `pwsh -File game/tests/run_tests.ps1` (supports `-Filter <name>`, `-SelfTestFail`, and enforces a hard 60s process timeout + log error scan).
+- **NEVER pass `--eval` to `godot`**: Godot 4.8 does not have an `--eval` flag; it silently ignores unknown flags and launches `run/main_scene` in an infinite headless loop until killed.
+- **ALWAYS bound every `godot --headless` call** with `--script ...`, `--import`, `--export-pack`, or `--quit` / `--quit-after <frames>`, and set `NotificationTimeoutSeconds` (45–60s) on agent shell commands invoking Godot so unexpected hangs wake immediately.
+- **Do not pipe `godot --headless` into `Select-Object -First N`**: redirect stdout/stderr to a temporary log file and inspect `$LASTEXITCODE` directly.
+- Keep `game/export_presets.cfg` single-threaded with `variant/thread_support=false` (not `threads/enabled`) and keep `tests/*` + `scripts/platform/fake_platform_bridge.gd*` in `exclude_filter`.
