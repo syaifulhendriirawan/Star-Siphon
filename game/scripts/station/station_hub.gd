@@ -441,7 +441,7 @@ func get_act1_complete_overlay() -> Act1CompleteOverlay:
 
 
 func open_upgrade_panel() -> void:
-	if _upgrade_panel == null or _is_paused or _is_striking or _is_perk_draft or _is_act1_complete or not _is_visible_state:
+	if _upgrade_panel == null or not _is_station_interactable():
 		return
 	_upgrade_panel.visible = true
 	if _upgrades_button != null:
@@ -587,6 +587,29 @@ func get_launch_run_button() -> Button:
 	return _launch_run_button
 
 
+func get_world_pivot_scale() -> Vector2:
+	return _world_pivot.scale if _world_pivot != null else Vector2.ONE
+
+
+func is_nebula_backdrop_full_bleed() -> bool:
+	if _nebula_rect == null or _station_root == null:
+		return false
+	if _world_pivot != null and _world_pivot.is_ancestor_of(_nebula_rect):
+		return false
+	var expected_size: Vector2 = _station_root.size
+	var rect: Rect2 = _nebula_rect.get_global_rect()
+	return (
+		is_equal_approx(_nebula_rect.anchor_left, 0.0)
+		and is_equal_approx(_nebula_rect.anchor_top, 0.0)
+		and is_equal_approx(_nebula_rect.anchor_right, 1.0)
+		and is_equal_approx(_nebula_rect.anchor_bottom, 1.0)
+		and absf(rect.position.x) <= 0.5
+		and absf(rect.position.y) <= 0.5
+		and absf(rect.size.x - expected_size.x) <= 0.5
+		and absf(rect.size.y - expected_size.y) <= 0.5
+	)
+
+
 func _layout_orbital_rig() -> void:
 	if _world_pivot == null or _planet_stage == null or _top_margin == null or _bottom_margin == null:
 		return
@@ -594,7 +617,7 @@ func _layout_orbital_rig() -> void:
 	if pivot_size.x <= 0.0 or pivot_size.y <= 0.0:
 		return
 	if _sub_top_bar != null:
-		_sub_top_bar.vertical = pivot_size.x < 780.0
+		_sub_top_bar.vertical = pivot_size.x < ScifiTheme.NARROW_WIDTH_THRESHOLD
 	var top_end: float = maxf(_top_margin.position.y + _top_margin.size.y, _top_margin.get_combined_minimum_size().y)
 	var bot_height: float = maxf(_bottom_margin.size.y, _bottom_margin.get_combined_minimum_size().y)
 	var bot_start: float = minf(_bottom_margin.position.y, pivot_size.y - bot_height)
@@ -604,7 +627,7 @@ func _layout_orbital_rig() -> void:
 	var stage_bottom: float = bot_start - ORBITAL_STAGE_BOTTOM_GAP
 	var stage_height: float = maxf(140.0, stage_bottom - stage_top)
 	_planet_stage.anchor_left = 0.0
-	_planet_stage.anchor_right = 1.0
+	_planet_stage.anchor_right = 0.0
 	_planet_stage.anchor_top = 0.0
 	_planet_stage.anchor_bottom = 0.0
 	_planet_stage.position = Vector2(0.0, stage_top)
@@ -612,13 +635,7 @@ func _layout_orbital_rig() -> void:
 
 	var band_top: float = top_end + ORBITAL_STAGE_TOP_GAP
 	var band_height: float = maxf(140.0, stage_bottom - band_top)
-	if _blackout_overlay != null:
-		_blackout_overlay.anchor_left = 0.0
-		_blackout_overlay.anchor_right = 0.0
-		_blackout_overlay.anchor_top = 0.0
-		_blackout_overlay.anchor_bottom = 0.0
-		_blackout_overlay.position = Vector2(0.0, band_top)
-		_blackout_overlay.size = Vector2(pivot_size.x, band_height)
+	_place_overlay_in_band(_blackout_overlay, band_top, band_height, pivot_size.x, 0.0)
 	if _upgrade_panel != null:
 		var panel_min: Vector2 = _upgrade_panel.get_combined_minimum_size()
 		var panel_h: float = clampf(panel_min.y, 0.0, band_height)
@@ -629,20 +646,8 @@ func _layout_orbital_rig() -> void:
 		_upgrade_panel.anchor_bottom = 0.0
 		_upgrade_panel.position = Vector2(16.0, band_top + maxf(0.0, (band_height - panel_h) * 0.5))
 		_upgrade_panel.size = Vector2(panel_w, panel_h)
-	if _perk_draft_overlay != null:
-		_perk_draft_overlay.anchor_left = 0.0
-		_perk_draft_overlay.anchor_right = 0.0
-		_perk_draft_overlay.anchor_top = 0.0
-		_perk_draft_overlay.anchor_bottom = 0.0
-		_perk_draft_overlay.position = Vector2(10.0, band_top)
-		_perk_draft_overlay.size = Vector2(maxf(0.0, pivot_size.x - 20.0), band_height)
-	if _act1_complete_overlay != null:
-		_act1_complete_overlay.anchor_left = 0.0
-		_act1_complete_overlay.anchor_right = 0.0
-		_act1_complete_overlay.anchor_top = 0.0
-		_act1_complete_overlay.anchor_bottom = 0.0
-		_act1_complete_overlay.position = Vector2(10.0, band_top)
-		_act1_complete_overlay.size = Vector2(maxf(0.0, pivot_size.x - 20.0), band_height)
+	_place_overlay_in_band(_perk_draft_overlay, band_top, band_height, pivot_size.x, 10.0)
+	_place_overlay_in_band(_act1_complete_overlay, band_top, band_height, pivot_size.x, 10.0)
 
 	var side: float = minf(pivot_size.x, stage_height)
 	var expected_planet_rect := Rect2(
@@ -650,6 +655,23 @@ func _layout_orbital_rig() -> void:
 		Vector2(side, side)
 	)
 	_position_cannon_and_beam(expected_planet_rect)
+
+
+func _place_overlay_in_band(
+	overlay: Control,
+	band_top: float,
+	band_height: float,
+	pivot_width: float,
+	margin_x: float = 0.0
+) -> void:
+	if overlay == null:
+		return
+	overlay.anchor_left = 0.0
+	overlay.anchor_right = 0.0
+	overlay.anchor_top = 0.0
+	overlay.anchor_bottom = 0.0
+	overlay.position = Vector2(margin_x, band_top)
+	overlay.size = Vector2(maxf(0.0, pivot_width - margin_x * 2.0), band_height)
 
 
 func _align_cannon_and_beam_to_planet() -> void:
@@ -735,7 +757,7 @@ func _mark_input_handled() -> void:
 
 
 func _sync_controls() -> void:
-	var active: bool = _is_visible_state and not _is_paused and not _is_striking and not _is_perk_draft and not _is_act1_complete
+	var active: bool = _is_station_interactable()
 	var fire_enabled: bool = active and _strike_affordable
 	var turbo_active: bool = active and _turbo_unlocked
 	var launch_enabled: bool = active and _runs_remaining > 0
@@ -785,8 +807,12 @@ func _sync_blackout_overlay() -> void:
 	)
 
 
+func _is_station_interactable() -> bool:
+	return _is_visible_state and not _is_paused and not _is_striking and not _is_perk_draft and not _is_act1_complete
+
+
 func _can_charge_fire() -> bool:
-	return _is_visible_state and not _is_paused and not _is_striking and not _is_perk_draft and not _is_act1_complete and _strike_affordable
+	return _is_station_interactable() and _strike_affordable
 
 
 func _is_holding_fire() -> bool:
@@ -846,7 +872,7 @@ func _on_fire_button_mouse_exited() -> void:
 
 
 func _on_turbo_toggled(toggled_on: bool) -> void:
-	if not _turbo_unlocked or _is_paused or not _is_visible_state or _is_striking or _is_perk_draft or _is_act1_complete:
+	if not _turbo_unlocked or not _is_station_interactable():
 		if _turbo_toggle_button != null:
 			_turbo_toggle_button.set_pressed_no_signal(_turbo_enabled)
 		return
@@ -874,14 +900,14 @@ func _release_station_focus() -> void:
 
 
 func _on_launch_run_pressed() -> void:
-	if _is_paused or not _is_visible_state or _is_striking or _is_perk_draft or _is_act1_complete or _runs_remaining <= 0:
+	if not _is_station_interactable() or _runs_remaining <= 0:
 		return
 	close_upgrade_panel(false)
 	launch_run_requested.emit()
 
 
 func _on_upgrades_button_pressed() -> void:
-	if _is_paused or not _is_visible_state or _is_striking or _is_perk_draft or _is_act1_complete:
+	if not _is_station_interactable():
 		return
 	if _upgrade_panel != null and _upgrade_panel.visible:
 		close_upgrade_panel(true)

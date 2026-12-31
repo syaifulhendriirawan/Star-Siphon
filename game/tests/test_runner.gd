@@ -8,7 +8,7 @@
 #   --filter=<text>   Run only test functions whose name contains <text>.
 extends SceneTree
 
-const WATCHDOG_TIMEOUT_SEC: float = 60.0
+const WATCHDOG_TIMEOUT_SEC: float = 90.0
 
 var passed: int = 0
 var failed: int = 0
@@ -359,8 +359,17 @@ func test_platform_services_autoload_seam() -> bool:
 	assert_false(services.open_external_url("https://store.steampowered.com/"), "platform_services_blocks_url_when_disallowed")
 	assert_eq(fake.opened_urls.size(), 0, "fake_records_no_url_when_disallowed")
 	fake.external_links_allowed = true
-	assert_true(services.open_external_url("https://store.steampowered.com/"), "platform_services_forwards_url_when_allowed")
-	assert_eq(fake.opened_urls, ["https://store.steampowered.com/"] as Array[String], "fake_records_opened_url")
+	fake.open_url_result = true
+	assert_false(services.open_external_url(""), "platform_services_rejects_empty_url")
+	assert_false(services.open_external_url("   "), "platform_services_rejects_whitespace_url")
+	assert_false(services.open_external_url("http://store.steampowered.com/"), "platform_services_rejects_non_https_url")
+	assert_eq(fake.opened_urls.size(), 0, "fake_records_no_invalid_url")
+	assert_true(services.open_external_url("  https://store.steampowered.com/  "), "platform_services_forwards_url_when_allowed")
+	assert_eq(fake.opened_urls, ["https://store.steampowered.com/"] as Array[String], "fake_records_trimmed_opened_url")
+	fake.open_url_result = false
+	assert_false(services.open_external_url("https://store.steampowered.com/app/1"), "platform_services_respects_bridge_false")
+	assert_eq(fake.opened_urls.size(), 1, "fake_does_not_record_failed_open_url")
+	fake.open_url_result = true
 	fake.external_links_allowed = false
 	assert_false(services.is_rewarded_supported(), "platform_services_facade_rewarded_unsupported_default")
 
@@ -1666,7 +1675,7 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				assert_le(cannon_r.end.y, planet_r.position.y + 0.5, "cannon_above_planet_rect_%s" % tag)
 
 				# Enter ORBITAL_STRIKE Beat 3 and verify BeamVisual connects nozzle -> strike_origin_uv.
-				if (device_mode == "desktop" and vp_size in [Vector2i(1280, 720), Vector2i(800, 450), Vector2i(720, 720)]) or (device_mode == "mobile" and vp_size == Vector2i(800, 450)):
+				if device_mode == "desktop" or vp_size == Vector2i(800, 450) or vp_size == Vector2i(720, 720):
 					var presenter: OrbitalStrikePresenter = station.get_presenter()
 					presenter.set_auto_step_enabled(false)
 					assert_true(station.play_orbital_strike(0.0, 0.0, 0.045, 0.0525, false), "layout_starts_orbital_strike_%s" % tag)
@@ -2914,13 +2923,11 @@ func test_overheat_weakens_laser_for_2_5s_without_losing_shards() -> bool:
 	fake.simulate_pause(false)
 	await process_frame
 
-	# Wait until 2.5s Overheat finishes naturally (accelerated time_scale keeps full suite snappy).
+	# Wait until 2.5s Overheat finishes naturally.
 	var cool_frames: int = 0
-	Engine.time_scale = 5.0
-	while rig.is_overheated() and cool_frames < 120:
+	while rig.is_overheated() and cool_frames < 210:
 		await physics_frame
 		cool_frames += 1
-	Engine.time_scale = 1.0
 
 	assert_false(rig.is_overheated(), "overheat_ends_after_2_5s")
 	assert_eq(overheat_ended_events.size(), 1, "overheat_ended_emitted_once")
@@ -3974,7 +3981,7 @@ func test_upgrade_catalog_and_economy_state_foundation() -> bool:
 	econ.discovered_biomes.append("crystal_forest")
 	econ.active_perks.append("overcharge_burst")
 	econ.act1_completed = true
-	econ.seen_narrative_beats.append("quota_1_first_bloom")
+	econ.seen_narrative_beats.append(NarrativeCatalog.BEAT_FIRST_BIOME)
 	econ.endless_mode = true
 	econ.planet_restoration = 0.25
 	econ.nebula_depletion = 0.30
@@ -4031,7 +4038,7 @@ func test_upgrade_catalog_and_economy_state_foundation() -> bool:
 	assert_eq(restored.discovered_biomes, ["crystal_forest"] as Array[String], "blackout_keeps_discovered_biomes")
 	assert_true(is_equal_approx(restored.best_restoration_pct, 0.25), "blackout_records_best_restoration_pct")
 	assert_true(restored.act1_completed, "blackout_keeps_act1_completed")
-	assert_eq(restored.seen_narrative_beats, ["quota_1_first_bloom"] as Array[String], "blackout_keeps_narrative_beats")
+	assert_eq(restored.seen_narrative_beats, [NarrativeCatalog.BEAT_FIRST_BIOME] as Array[String], "blackout_keeps_narrative_beats")
 	return true
 
 
@@ -5722,12 +5729,12 @@ func test_perk_save_validation_and_json_roundtrip() -> bool:
 	corrupt["cycle"]["pending_perk_drafts"] = 999
 	corrupt["cycle"]["active_perks"] = ["overcharge_burst", 42, {"bad": 1}, null, true, "crystal_forest"]
 	corrupt["permanent"]["discovered_biomes"] = ["crystal_forest", 99, null]
-	corrupt["permanent"]["seen_narrative_beats"] = ["beat1", {"x": 2}]
+	corrupt["permanent"]["seen_narrative_beats"] = [NarrativeCatalog.BEAT_FIRST_STRIKE, "beat1", {"x": 2}]
 	assert_true(dst.from_save_dict(corrupt), "corrupt_save_loads_defensively")
 	assert_eq(dst.pending_perk_drafts, 10, "corrupt_pending_clamped_max_10")
 	assert_eq(dst.active_perks, ["overcharge_burst", "crystal_forest"] as Array[String], "corrupt_active_perks_strings_only_keeps_unknown")
 	assert_eq(dst.discovered_biomes, ["crystal_forest"] as Array[String], "corrupt_biomes_strings_only")
-	assert_eq(dst.seen_narrative_beats, ["beat1"] as Array[String], "corrupt_beats_strings_only")
+	assert_eq(dst.seen_narrative_beats, [NarrativeCatalog.BEAT_FIRST_STRIKE] as Array[String], "corrupt_beats_strings_only")
 
 	var neg_pending: Dictionary = src.to_save_dict()
 	neg_pending["cycle"]["pending_perk_drafts"] = -3
@@ -6014,10 +6021,15 @@ func test_narrative_catalog_and_external_url_contract() -> bool:
 	assert_eq(fake.opened_urls.size(), 0, "fake_bridge_no_url_recorded_when_blocked")
 	fake.external_links_allowed = true
 	fake.open_url_result = true
-	assert_true(fake.open_external_url("https://store.steampowered.com/"), "fake_bridge_allows_url")
-	assert_eq(fake.opened_urls, ["https://store.steampowered.com/"] as Array[String], "fake_bridge_records_url")
+	assert_false(fake.open_external_url(""), "fake_bridge_rejects_empty_url")
+	assert_false(fake.open_external_url("   "), "fake_bridge_rejects_whitespace_url")
+	assert_false(fake.open_external_url("http://example.com/"), "fake_bridge_rejects_non_https_url")
+	assert_eq(fake.opened_urls.size(), 0, "fake_bridge_no_invalid_url_recorded")
+	assert_true(fake.open_external_url("  https://store.steampowered.com/  "), "fake_bridge_allows_url")
+	assert_eq(fake.opened_urls, ["https://store.steampowered.com/"] as Array[String], "fake_bridge_records_trimmed_url")
 	fake.open_url_result = false
-	assert_false(fake.open_external_url("https://store.steampowered.com/"), "fake_bridge_respects_open_url_result")
+	assert_false(fake.open_external_url("https://store.steampowered.com/app/2"), "fake_bridge_respects_open_url_result")
+	assert_eq(fake.opened_urls.size(), 1, "fake_bridge_does_not_record_failed_url")
 	return true
 
 
@@ -6053,6 +6065,72 @@ func test_economy_act1_climax_and_narrative_state() -> bool:
 	assert_false(eco.mark_narrative_seen("nonexistent_beat"), "narrative_invalid_mark_returns_false")
 	assert_true(eco.has_seen_narrative(NarrativeCatalog.BEAT_RUN_START), "narrative_marked_seen")
 	assert_eq(eco.seen_narrative_beats.size(), 1, "narrative_seen_list_deduped")
+
+	# Defensive save invariants: filter/dedupe seen_narrative_beats, enforce endless/pending/completed consistency,
+	# and persist pending_act1_is_repeat inside cycle (default false, no schema bump).
+	var dirty_snap: Dictionary = eco.to_save_dict()
+	dirty_snap["permanent"]["seen_narrative_beats"] = [
+		NarrativeCatalog.BEAT_RUN_START,
+		"unknown_future_beat",
+		NarrativeCatalog.BEAT_RUN_START,
+		NarrativeCatalog.BEAT_FIRST_STRIKE,
+		"",
+	]
+	dirty_snap["cycle"]["endless_mode"] = true
+	dirty_snap["cycle"]["pending_act1_complete"] = true
+	dirty_snap["cycle"]["pending_act1_is_repeat"] = true
+	var dirty_loaded := EconomyState.new()
+	assert_true(dirty_loaded.from_save_dict(dirty_snap), "dirty_save_loads_defensively")
+	assert_eq(
+		dirty_loaded.seen_narrative_beats,
+		[NarrativeCatalog.BEAT_RUN_START, NarrativeCatalog.BEAT_FIRST_STRIKE] as Array[String],
+		"save_filters_and_dedupes_seen_narrative_beats"
+	)
+	assert_true(dirty_loaded.endless_mode, "contradictory_save_preserves_endless_mode")
+	assert_false(dirty_loaded.pending_act1_complete, "contradictory_endless_forces_pending_act1_false")
+	assert_false(dirty_loaded.pending_act1_is_repeat, "contradictory_endless_forces_repeat_false")
+
+	var pending_unmarked_snap: Dictionary = eco.to_save_dict()
+	pending_unmarked_snap["cycle"]["endless_mode"] = false
+	pending_unmarked_snap["cycle"]["pending_act1_complete"] = true
+	pending_unmarked_snap["cycle"]["pending_act1_is_repeat"] = true
+	pending_unmarked_snap["permanent"]["act1_completed"] = false
+	var unmarked_loaded := EconomyState.new()
+	assert_true(unmarked_loaded.from_save_dict(pending_unmarked_snap), "pending_without_act1_loads")
+	assert_true(unmarked_loaded.act1_completed, "pending_act1_forces_act1_completed_true")
+	assert_false(unmarked_loaded.endless_mode, "pending_act1_forces_endless_false")
+	assert_true(unmarked_loaded.pending_act1_is_repeat, "pending_act1_preserves_is_repeat_true")
+
+	var repeat_missing_snap: Dictionary = eco.to_save_dict()
+	repeat_missing_snap["cycle"].erase("pending_act1_is_repeat")
+	var repeat_default_loaded := EconomyState.new()
+	assert_true(repeat_default_loaded.from_save_dict(repeat_missing_snap), "missing_repeat_key_loads")
+	assert_false(repeat_default_loaded.pending_act1_is_repeat, "missing_repeat_key_defaults_false")
+
+	var not_pending_snap: Dictionary = eco.to_save_dict()
+	not_pending_snap["cycle"]["pending_act1_complete"] = false
+	not_pending_snap["cycle"]["pending_act1_is_repeat"] = true
+	var not_pending_loaded := EconomyState.new()
+	assert_true(not_pending_loaded.from_save_dict(not_pending_snap), "not_pending_with_repeat_loads")
+	assert_false(not_pending_loaded.pending_act1_is_repeat, "not_pending_clears_stale_is_repeat")
+
+	var helper_eco := EconomyState.new()
+	assert_true(helper_eco.mark_act1_quota_completed(), "mark_act1_first_returns_true")
+	assert_true(helper_eco.act1_completed, "mark_act1_sets_completed")
+	assert_true(helper_eco.pending_act1_complete, "mark_act1_sets_pending")
+	assert_false(helper_eco.pending_act1_is_repeat, "mark_act1_first_not_repeat")
+	assert_false(helper_eco.endless_mode, "mark_act1_ensures_not_endless")
+	helper_eco.pending_act1_complete = false
+	assert_false(helper_eco.mark_act1_quota_completed(), "mark_act1_repeat_returns_false")
+	assert_true(helper_eco.pending_act1_is_repeat, "mark_act1_repeat_sets_is_repeat_true")
+	assert_true(helper_eco.pending_act1_complete, "mark_act1_repeat_sets_pending")
+	var repeat_saved: Dictionary = helper_eco.to_save_dict()
+	assert_true(bool(repeat_saved["cycle"]["pending_act1_is_repeat"]), "save_serializes_pending_act1_is_repeat")
+	helper_eco.start_endless_mode()
+	assert_false(helper_eco.pending_act1_is_repeat, "start_endless_clears_is_repeat")
+	helper_eco.mark_act1_quota_completed()
+	helper_eco.start_new_cycle()
+	assert_false(helper_eco.pending_act1_is_repeat, "start_new_cycle_clears_is_repeat")
 
 	# Pending act1 complete round-trips and defaults false on legacy snapshots without key.
 	eco.pending_act1_complete = true
@@ -6148,7 +6226,6 @@ func test_act1_eerie_contrast_state_machine_endless_and_new_cycle() -> bool:
 	}, {"legacy_points": 8})
 	await process_frame
 
-	var world_pivot := station.get_node("%WorldPivot") as Control
 	assert_true(session.fire_orbital_strike(320), "q5_strike_fires")
 	# Step through Beat 1 (0.60), Beat 2 (0.40), Beat 3 (1.40 + hitstop recovery).
 	presenter.step_sequence(0.61)
@@ -6159,10 +6236,12 @@ func test_act1_eerie_contrast_state_machine_endless_and_new_cycle() -> bool:
 	presenter.step_sequence(1.41)
 	assert_eq(presenter.get_current_beat(), OrbitalStrikePresenter.Beat.SETTLE, "q5_entered_beat4_settle")
 	assert_true(presenter.is_eerie_contrast_active(), "q5_enabled_eerie_contrast")
-	# Halfway into 2.0s Beat 4: still settling AND WorldPivot pulled back (< 1.0), NOT idle yet!
+	# Halfway into 2.0s Beat 4: still settling AND WorldPivot pulled back (< 1.0), while nebula stays full-bleed!
 	presenter.step_sequence(1.0)
+	await process_frame
 	assert_eq(presenter.get_current_beat(), OrbitalStrikePresenter.Beat.SETTLE, "q5_still_in_2s_eerie_settle_at_1s")
-	assert_lt(world_pivot.scale.x, 0.96, "q5_beat4_pulls_world_pivot_back")
+	assert_lt(station.get_world_pivot_scale().x, 0.96, "q5_beat4_pulls_world_pivot_back")
+	assert_true(station.is_nebula_backdrop_full_bleed(), "q5_beat4_nebula_stays_full_bleed")
 	# Finish remaining 1.0s -> transitions to ACT1_COMPLETE (BEFORE Q5 PERK_DRAFT!).
 	presenter.step_sequence(1.05)
 	await process_frame
@@ -6264,12 +6343,14 @@ func test_act1_eerie_contrast_state_machine_endless_and_new_cycle() -> bool:
 	assert_eq(new_cycle_signals[0], 1, "new_cycle_emits_new_cycle_started_once")
 	assert_eq(blackout_signals[0], 0, "new_cycle_does_not_emit_blackout")
 
-	# import_save_snapshot() with pending_act1_complete=true from SIPHON_RUN enters ACT1_COMPLETE cleanly!
+	# import_save_snapshot() with pending_act1_complete=true & pending_act1_is_repeat=true keeps "CYCLE COMPLETE"!
 	session.start_siphon_run()
 	await process_frame
 	assert_eq(session.get_state(), GameSession.State.SIPHON_RUN, "import_setup_in_siphon_run")
 	_import_session_overrides(session, {
+		"endless_mode": false,
 		"pending_act1_complete": true,
+		"pending_act1_is_repeat": true,
 		"pending_perk_drafts": 1,
 		"quota_index": 6,
 		"planet_restoration": 0.375,
@@ -6277,15 +6358,86 @@ func test_act1_eerie_contrast_state_machine_endless_and_new_cycle() -> bool:
 	}, {"act1_completed": true, "legacy_points": 12})
 	await process_frame
 	assert_eq(session.get_state(), GameSession.State.ACT1_COMPLETE, "import_pending_act1_from_run_enters_act1_complete")
+	assert_true(session.get_economy_state().pending_act1_is_repeat, "import_preserves_pending_act1_is_repeat")
+	assert_eq(station.get_act1_complete_overlay().get_title_text(), "CYCLE COMPLETE", "import_repeat_keeps_cycle_complete_title")
+
+	# import_save_snapshot() exiting ACT1_COMPLETE when pending_act1_complete=false -> PERK_DRAFT (if drafts>0) and STATION_HUB (if drafts==0).
+	_import_session_overrides(session, {
+		"pending_act1_complete": false,
+		"pending_act1_is_repeat": false,
+		"pending_perk_drafts": 1,
+	})
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.PERK_DRAFT, "import_exit_act1_to_perk_draft_when_drafts_pending")
+	assert_false(station.get_act1_complete_overlay().visible, "import_exit_act1_hides_overlay_for_perk_draft")
+	_import_session_overrides(session, {
+		"pending_act1_complete": true,
+		"pending_act1_is_repeat": false,
+		"pending_perk_drafts": 0,
+	}, {"act1_completed": true})
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.ACT1_COMPLETE, "import_reenters_act1_complete_first_title")
+	assert_eq(station.get_act1_complete_overlay().get_title_text(), "ACT 1 COMPLETE", "import_first_keeps_act1_complete_title")
+	_import_session_overrides(session, {
+		"pending_act1_complete": false,
+		"pending_perk_drafts": 0,
+	})
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "import_exit_act1_to_station_hub_when_no_drafts")
+	assert_false(station.get_act1_complete_overlay().visible, "import_exit_act1_hides_overlay_for_station")
 
 	presenter.set_auto_step_enabled(true)
 	await _unmount_main_session(session)
+
+	# import_save_snapshot() with pending_act1_complete=true directly from State.TITLE enters ACT1_COMPLETE cleanly!
+	var title_fake := FakePlatformBridge.new()
+	var services: PlatformServicesNode = _get_platform_services()
+	if services != null:
+		services.set_bridge(title_fake)
+	var title_packed := load("res://scenes/main.tscn") as PackedScene
+	var title_session := title_packed.instantiate() as GameSession
+	root.add_child(title_session)
+	assert_eq(title_session.get_state(), GameSession.State.TITLE, "import_from_title_initial_state")
+	_import_session_overrides(title_session, {
+		"endless_mode": false,
+		"pending_act1_complete": true,
+		"pending_act1_is_repeat": true,
+		"pending_perk_drafts": 0,
+		"quota_index": 6,
+		"planet_restoration": 0.375,
+		"nebula_depletion": 0.450,
+	}, {"act1_completed": true, "legacy_points": 12})
+	await process_frame
+	await process_frame
+	assert_eq(title_session.get_state(), GameSession.State.ACT1_COMPLETE, "import_pending_act1_from_title_enters_act1_complete")
+	assert_eq(title_session.get_station_hub().get_act1_complete_overlay().get_title_text(), "CYCLE COMPLETE", "import_from_title_keeps_cycle_complete_title")
+	await _unmount_main_session(title_session)
 	return true
 
 
 func test_narrative_toast_layer_input_passthrough_pause_and_once_only_beats() -> bool:
+	# Direct narrative_beat_triggered signal assertion for run_start on first boot.
+	var boot_fake := FakePlatformBridge.new()
+	boot_fake.device_type = "desktop"
+	var services: PlatformServicesNode = _get_platform_services()
+	if services != null:
+		services.set_bridge(boot_fake)
+	var boot_packed := load("res://scenes/main.tscn") as PackedScene
+	var boot_session := boot_packed.instantiate() as GameSession
+	var boot_beats: Array[String] = []
+	boot_session.narrative_beat_triggered.connect(func(beat_id: String, _line: String) -> void:
+		boot_beats.append(beat_id)
+	)
+	root.add_child(boot_session)
+	await process_frame
+	await process_frame
+	assert_eq(boot_beats, [NarrativeCatalog.BEAT_RUN_START] as Array[String], "boot_emits_run_start_signal_once")
+	await _unmount_main_session(boot_session)
+
 	var fake := FakePlatformBridge.new()
 	fake.device_type = "desktop"
+	fake.rewarded_supported = true
+	fake.rewarded_result = true
 	var vp: SubViewport = await _mount_viewport_session(fake, Vector2i(1280, 720))
 	var session := vp.get_child(0) as GameSession
 	assert_not_null(session, "toast_session_instantiates")
@@ -6383,27 +6535,40 @@ func test_narrative_toast_layer_input_passthrough_pause_and_once_only_beats() ->
 	await _finish_active_strike(session)
 	assert_eq(beats_fired, [NarrativeCatalog.BEAT_FIRST_STRIKE] as Array[String], "strike_2_does_not_retrigger")
 
-	# First biome discovery triggers first_biome ONCE; 2nd biome discovery does NOT!
+	# First biome discovery triggers first_biome ONCE, stays hidden/deferred during PERK_DRAFT,
+	# then displays on returning cleanly to STATION_HUB; 2nd biome discovery does NOT re-trigger!
 	assert_true(session.fire_orbital_strike(15), "toast_strike_3_finishes_q1")
 	await _finish_active_strike(session)
 	assert_eq(session.get_state(), GameSession.State.PERK_DRAFT, "toast_enters_perk_draft_q1")
+	assert_false(toast.is_toast_visible(), "toast_hidden_while_perk_draft_open")
 	_import_session_overrides(session, {
 		"pending_perk_drafts": 2,
 		"current_draft_options": [PerkCatalog.ID_CRYSTAL_FOREST, PerkCatalog.ID_ION_AURORA, PerkCatalog.ID_SHOCKWAVE_VENT] as Array[String],
 	})
 	assert_true(session.select_perk(PerkCatalog.ID_CRYSTAL_FOREST), "toast_pick_first_biome")
 	assert_eq(beats_fired, [NarrativeCatalog.BEAT_FIRST_STRIKE, NarrativeCatalog.BEAT_FIRST_BIOME] as Array[String], "first_biome_triggers_once")
+	assert_false(toast.is_toast_visible(), "first_biome_toast_deferred_while_perk_draft_active")
 	_import_session_overrides(session, {
 		"pending_perk_drafts": 1,
 		"current_draft_options": [PerkCatalog.ID_ION_AURORA, PerkCatalog.ID_SHOCKWAVE_VENT, PerkCatalog.ID_OVERCHARGE_CHAIN] as Array[String],
 	})
 	assert_true(session.select_perk(PerkCatalog.ID_ION_AURORA), "toast_pick_second_biome")
 	assert_eq(beats_fired.size(), 2, "second_biome_does_not_retrigger_first_biome")
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "toast_returned_to_station_after_drafts")
+	assert_true(toast.is_toast_visible(), "deferred_first_biome_toast_shows_after_perk_draft")
+	assert_eq(toast.get_active_beat_id(), NarrativeCatalog.BEAT_FIRST_BIOME, "deferred_toast_shows_first_biome")
+
+	# Active toast is hidden when BlackoutOverlay appears at deadline.
+	_import_session_overrides(session, {"runs_remaining": 0, "quota_index": 1, "quota_paid": 0, "aether_energy": 0})
+	await process_frame
+	assert_true(station.get_blackout_overlay().visible, "toast_deadline_shows_blackout_overlay")
+	assert_false(toast.is_toast_visible(), "toast_hidden_over_blackout_overlay")
 
 	# Act 1 completion fires act1_complete signal ONCE & hides duplicate floating toast!
 	_import_session_overrides(session, {
 		"quota_index": 5,
 		"quota_paid": 0,
+		"runs_remaining": 3,
 		"aether_energy": 320,
 		"endless_mode": false,
 		"pending_act1_complete": false,
@@ -6433,6 +6598,75 @@ func test_narrative_toast_layer_input_passthrough_pause_and_once_only_beats() ->
 	await _finish_active_strike(session)
 	assert_eq(beats_fired.size(), 3, "cycle2_q5_does_not_reemit_act1_complete")
 	assert_eq(session.get_economy_state().seen_narrative_beats.size(), 4, "all_4_beats_recorded_once")
+
+	# Deferral test A: Strike 1 completing Q1 immediately defers first_strike behind PerkDraftOverlay,
+	# then displays first_strike after picking a tactical perk!
+	_import_session_overrides(session, {
+		"quota_index": 1,
+		"quota_paid": 0,
+		"runs_remaining": 3,
+		"aether_energy": 45,
+		"strikes_fired_count": 0,
+		"pending_act1_complete": false,
+		"pending_perk_drafts": 0,
+		"current_draft_options": [] as Array[String],
+	}, {
+		"seen_narrative_beats": [NarrativeCatalog.BEAT_RUN_START] as Array[String],
+		"discovered_biomes": [] as Array[String],
+	})
+	# Exit ACT1_COMPLETE cleanly back to STATION_HUB via import above.
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "defer_setup_in_station_hub")
+	assert_true(session.fire_orbital_strike(45), "defer_strike1_finishes_q1")
+	await _finish_active_strike(session)
+	assert_eq(session.get_state(), GameSession.State.PERK_DRAFT, "defer_strike1_opens_perk_draft")
+	assert_false(toast.is_toast_visible(), "defer_strike1_never_covers_perk_draft")
+	_import_session_overrides(session, {
+		"pending_perk_drafts": 1,
+		"current_draft_options": [PerkCatalog.ID_SHOCKWAVE_VENT, PerkCatalog.ID_OVERCHARGE_CHAIN, PerkCatalog.ID_MAGNETIC_SURGE] as Array[String],
+	})
+	assert_true(session.select_perk(PerkCatalog.ID_SHOCKWAVE_VENT), "defer_pick_tactical_perk")
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "defer_returned_to_station_hub")
+	assert_true(toast.is_toast_visible(), "defer_first_strike_shown_after_perk_draft")
+	assert_eq(toast.get_active_beat_id(), NarrativeCatalog.BEAT_FIRST_STRIKE, "defer_toast_id_is_first_strike")
+
+	# Deferral test B: first_strike on a deadline-still-unpaid last-chance strike stays hidden over BlackoutOverlay
+	# and appears once extra-run ad clears the deadline!
+	_import_session_overrides(session, {
+		"quota_index": 1,
+		"quota_paid": 0,
+		"runs_remaining": 0,
+		"extra_run_ad_used": false,
+		"aether_energy": 15,
+		"strikes_fired_count": 0,
+	}, {
+		"seen_narrative_beats": [NarrativeCatalog.BEAT_RUN_START] as Array[String],
+	})
+	toast.hide_toast()
+	assert_true(station.get_blackout_overlay().visible, "defer_blackout_visible_for_last_chance")
+	assert_true(session.fire_orbital_strike(15), "defer_last_chance_strike_fires")
+	await _finish_active_strike(session)
+	assert_true(station.get_blackout_overlay().visible, "defer_blackout_still_visible_after_short_strike")
+	assert_false(toast.is_toast_visible(), "defer_first_strike_never_covers_blackout")
+	assert_true(session.request_extra_run_ad(), "defer_extra_run_ad_clears_deadline")
+	assert_false(station.get_blackout_overlay().visible, "defer_blackout_hidden_after_ad")
+	assert_true(toast.is_toast_visible(), "defer_first_strike_shown_after_blackout_clears")
+	assert_eq(toast.get_active_beat_id(), NarrativeCatalog.BEAT_FIRST_STRIKE, "defer_blackout_toast_id_is_first_strike")
+
+	# Pre-#7 save guard: already has 1 discovered biome -> discovering 2nd biome does NOT fire BEAT_FIRST_BIOME!
+	beats_fired.clear()
+	_import_session_overrides(session, {
+		"quota_index": 1,
+		"quota_paid": 0,
+		"runs_remaining": 3,
+		"pending_perk_drafts": 1,
+		"current_draft_options": [PerkCatalog.ID_ION_AURORA, PerkCatalog.ID_SHOCKWAVE_VENT, PerkCatalog.ID_OVERCHARGE_CHAIN] as Array[String],
+	}, {
+		"discovered_biomes": [PerkCatalog.BIOME_CRYSTAL_FOREST] as Array[String],
+		"seen_narrative_beats": [NarrativeCatalog.BEAT_RUN_START] as Array[String],
+	})
+	assert_true(session.select_perk(PerkCatalog.ID_ION_AURORA), "pre7_discover_second_biome")
+	assert_false(beats_fired.has(NarrativeCatalog.BEAT_FIRST_BIOME), "pre7_second_biome_skips_first_biome_beat")
+	assert_false(session.get_economy_state().has_seen_narrative(NarrativeCatalog.BEAT_FIRST_BIOME), "pre7_first_biome_remains_unseen")
 
 	presenter.set_auto_step_enabled(true)
 	await _unmount_viewport_session(vp)
@@ -6501,7 +6735,8 @@ func test_act1_complete_overlay_ui_mutex_steam_flag_and_end_to_end() -> bool:
 	assert_eq(overlay.get_title_text(), "ACT 1 COMPLETE", "act1_ui_title_first_cycle")
 	var stats_text: String = overlay.get_stats_summary_text()
 	assert_true(stats_text.contains("37.5%"), "act1_ui_shows_earth_37_5")
-	assert_true(stats_text.contains("45.0%"), "act1_ui_shows_nebula_45_0")
+	assert_true(stats_text.contains("Depleted: 45.0%"), "act1_ui_shows_depleted_45_0")
+	assert_false(stats_text.contains("Nebula:"), "act1_ui_replaces_nebula_label_with_depleted")
 	assert_true(stats_text.contains("12"), "act1_ui_shows_legacy_12")
 	assert_true(stats_text.contains("1/2"), "act1_ui_shows_biomes_1_of_2")
 	assert_not_null(overlay.find_child("DrNaraPortrait", true, false) as DrNaraPortrait, "act1_ui_reuses_dr_nara_portrait")
@@ -6546,6 +6781,8 @@ func test_act1_complete_overlay_ui_mutex_steam_flag_and_end_to_end() -> bool:
 	await process_frame
 	assert_true(overlay.visible, "act1_ui_repeat_overlay_visible")
 	assert_eq(overlay.get_title_text(), "CYCLE COMPLETE", "act1_ui_repeat_title_cycle_complete")
+	assert_true(overlay.get_narrative_line_text() != NarrativeCatalog.get_line(NarrativeCatalog.BEAT_ACT1_COMPLETE), "act1_ui_repeat_uses_neutral_line")
+	assert_eq(_has_clean_visible_copy(overlay), 0, "act1_ui_repeat_clean_copy")
 	assert_false(overlay.get_steam_button().visible, "act1_ui_steam_hidden_when_disallowed")
 	assert_true(overlay.get_steam_button().disabled, "act1_ui_steam_disabled_when_disallowed")
 

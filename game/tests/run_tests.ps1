@@ -11,7 +11,7 @@ pwsh -File game/tests/run_tests.ps1 -SelfTestFail
 param(
 	[string]$Filter = "",
 	[switch]$SelfTestFail,
-	[int]$TimeoutSec = 60,
+	[int]$TimeoutSec = 90,
 	[string]$GodotBin = ""
 )
 

@@ -54,7 +54,7 @@ var _last_run_result: SiphonRunResult = null
 var _last_aether_gained: int = 0
 var _last_emergency_warp_bonus: int = 0
 var _pending_strike: Dictionary = {}
-var _pending_act1_is_repeat: bool = false
+var _deferred_toast_beat_id: String = ""
 var _game_ready_notified: bool = false
 var _gameplay_session_notified: bool = false
 var _platform_paused: bool = false
@@ -84,12 +84,7 @@ func _exit_tree() -> void:
 
 
 func start_siphon_run(duration_override: float = -1.0) -> void:
-	if (
-		_state == State.ORBITAL_STRIKE
-		or _state == State.PERK_DRAFT
-		or _state == State.ACT1_COMPLETE
-		or _is_gameplay_suspended()
-	):
+	if _is_run_launch_blocked():
 		return
 	if _economy.runs_remaining <= 0:
 		return
@@ -110,6 +105,7 @@ func start_siphon_run(duration_override: float = -1.0) -> void:
 	if not _is_gameplay_suspended():
 		_notify_gameplay_start_if_needed()
 	_trigger_narrative_beat(NarrativeCatalog.BEAT_RUN_START)
+	_flush_deferred_toast()
 	run_started.emit()
 
 
@@ -163,7 +159,8 @@ func select_perk(perk_id: String) -> bool:
 	perk_selected.emit(perk_id, int(res["stacks"]))
 	if bool(res["newly_discovered"]):
 		biome_discovered.emit(str(res["biome_id"]))
-		_trigger_narrative_beat(NarrativeCatalog.BEAT_FIRST_BIOME)
+		if _economy.discovered_biomes.size() == 1:
+			_trigger_narrative_beat(NarrativeCatalog.BEAT_FIRST_BIOME)
 	if _economy.pending_perk_drafts > 0:
 		_open_next_perk_draft(true)
 	else:
@@ -171,6 +168,7 @@ func select_perk(perk_id: String) -> bool:
 		if _station_hub != null:
 			_station_hub.close_perk_draft(false)
 		_sync_station_full_ui()
+		_sync_toast_modal_visibility()
 		if _station_hub != null:
 			_station_hub.focus_current_primary()
 	return true
@@ -191,7 +189,7 @@ func can_offer_extra_run_ad() -> bool:
 
 
 func request_extra_run_ad() -> bool:
-	if _state != State.STATION_HUB or _is_gameplay_suspended():
+	if not _is_station_interactable():
 		return false
 	if not can_offer_extra_run_ad():
 		return false
@@ -201,6 +199,7 @@ func request_extra_run_ad() -> bool:
 	_economy.runs_remaining += 1
 	_economy.extra_run_ad_used = true
 	_sync_station_economy_ui()
+	_sync_toast_modal_visibility()
 	if _station_hub != null:
 		_station_hub.focus_current_primary()
 	_emit_quota_changed()
@@ -208,30 +207,11 @@ func request_extra_run_ad() -> bool:
 
 
 func trigger_blackout() -> bool:
-	if _state != State.STATION_HUB or _is_gameplay_suspended():
+	if not _is_station_interactable():
 		return false
 	if not _economy.is_deadline_reached():
 		return false
-	_set_state(State.BLACKOUT)
-	_economy.reset_cycle_for_blackout()
-	_last_run_result = null
-	_last_aether_gained = 0
-	_last_emergency_warp_bonus = 0
-	_apply_economy_modifiers()
-	if _arena != null:
-		_arena.set_nebula_depletion(0.0)
-	if _station_hub != null:
-		_station_hub.set_last_run_receipt(null, 0)
-		_station_hub.close_upgrade_panel(false)
-		_sync_station_full_ui()
-	aether_energy_changed.emit(_economy.aether_energy)
-	legacy_points_changed.emit(_economy.legacy_points)
-	planet_progress_changed.emit(0.0, 0.0)
-	_emit_quota_changed()
-	blackout_triggered.emit()
-	_set_state(State.STATION_HUB)
-	if _station_hub != null:
-		_station_hub.focus_current_primary()
+	_perform_cycle_reset(true)
 	return true
 
 
@@ -254,6 +234,7 @@ func continue_endless() -> bool:
 	else:
 		_set_state(State.STATION_HUB)
 		_sync_station_full_ui()
+		_sync_toast_modal_visibility()
 		if _station_hub != null:
 			_station_hub.focus_current_primary()
 	return true
@@ -262,8 +243,19 @@ func continue_endless() -> bool:
 func start_new_cycle() -> bool:
 	if _state != State.ACT1_COMPLETE or _is_gameplay_suspended():
 		return false
-	_economy.start_new_cycle()
-	_pending_act1_is_repeat = false
+	_perform_cycle_reset(false)
+	return true
+
+
+func _perform_cycle_reset(is_blackout: bool) -> void:
+	if is_blackout:
+		_set_state(State.BLACKOUT)
+		_economy.reset_cycle_for_blackout()
+	else:
+		_economy.start_new_cycle()
+	_deferred_toast_beat_id = ""
+	if _narrative_toast != null:
+		_narrative_toast.hide_toast()
 	_last_run_result = null
 	_last_aether_gained = 0
 	_last_emergency_warp_bonus = 0
@@ -271,7 +263,8 @@ func start_new_cycle() -> bool:
 	if _arena != null:
 		_arena.set_nebula_depletion(0.0)
 	if _station_hub != null:
-		_station_hub.close_act1_complete(false)
+		if not is_blackout:
+			_station_hub.close_act1_complete(false)
 		_station_hub.set_last_run_receipt(null, 0)
 		_station_hub.close_upgrade_panel(false)
 	_sync_station_full_ui()
@@ -279,11 +272,13 @@ func start_new_cycle() -> bool:
 	legacy_points_changed.emit(_economy.legacy_points)
 	planet_progress_changed.emit(0.0, 0.0)
 	_emit_quota_changed()
-	new_cycle_started.emit()
+	if is_blackout:
+		blackout_triggered.emit()
+	else:
+		new_cycle_started.emit()
 	_set_state(State.STATION_HUB)
 	if _station_hub != null:
 		_station_hub.focus_current_primary()
-	return true
 
 
 func open_steam_page() -> bool:
@@ -303,7 +298,6 @@ func import_save_snapshot(data: Dictionary) -> bool:
 	_sync_station_full_ui()
 	if _economy.pending_act1_complete and _state in [State.TITLE, State.SIPHON_RUN, State.STATION_HUB, State.PERK_DRAFT, State.ACT1_COMPLETE]:
 		_ensure_station_open_for_import()
-		_pending_act1_is_repeat = false
 		_open_act1_complete()
 	elif not _economy.pending_act1_complete and _state == State.ACT1_COMPLETE:
 		if _station_hub != null:
@@ -321,6 +315,7 @@ func import_save_snapshot(data: Dictionary) -> bool:
 		_set_state(State.STATION_HUB)
 		if _station_hub != null:
 			_station_hub.close_perk_draft(true)
+	_sync_toast_modal_visibility()
 	return true
 
 
@@ -366,13 +361,13 @@ func get_upgrade_level(upgrade_id: String) -> int:
 
 
 func can_purchase_upgrade(upgrade_id: String) -> bool:
-	if _state != State.STATION_HUB or _is_gameplay_suspended():
+	if not _is_station_interactable():
 		return false
 	return _economy.can_purchase_upgrade(upgrade_id)
 
 
 func purchase_upgrade(upgrade_id: String) -> bool:
-	if _state != State.STATION_HUB or _is_gameplay_suspended():
+	if not _is_station_interactable():
 		return false
 	var def: UpgradeCatalog.UpgradeDef = UpgradeCatalog.get_upgrade_def(upgrade_id)
 	if def == null:
@@ -395,7 +390,7 @@ func purchase_upgrade(upgrade_id: String) -> bool:
 
 
 func fire_orbital_strike(energy_amount: int = -1) -> bool:
-	if _state != State.STATION_HUB or _is_gameplay_suspended():
+	if not _is_station_interactable():
 		return false
 	var projection: Dictionary = _economy.project_orbital_strike(energy_amount, orbital_strike_cost)
 	if not bool(projection["valid"]):
@@ -457,12 +452,7 @@ func is_turbo_strike_enabled() -> bool:
 
 
 func set_turbo_strike_enabled(enabled: bool) -> void:
-	if (
-		_state == State.ORBITAL_STRIKE
-		or _state == State.PERK_DRAFT
-		or _state == State.ACT1_COMPLETE
-		or _is_gameplay_suspended()
-	):
+	if _is_run_launch_blocked():
 		return
 	if not _economy.turbo_strike_unlocked:
 		_economy.turbo_strike_enabled = false
@@ -520,6 +510,28 @@ func is_audio_suppressed() -> bool:
 
 func _is_gameplay_suspended() -> bool:
 	return _platform_paused or _ad_active
+
+
+func _is_station_interactable() -> bool:
+	return _state == State.STATION_HUB and not _is_gameplay_suspended()
+
+
+func _is_run_launch_blocked() -> bool:
+	return _state in [State.ORBITAL_STRIKE, State.PERK_DRAFT, State.ACT1_COMPLETE] or _is_gameplay_suspended()
+
+
+func _is_toast_blocked_by_modal() -> bool:
+	if _state in [State.PERK_DRAFT, State.BLACKOUT, State.ACT1_COMPLETE]:
+		return true
+	if _state == State.ORBITAL_STRIKE and (
+		_economy.pending_perk_drafts > 0
+		or _economy.pending_act1_complete
+		or _economy.is_deadline_reached()
+	):
+		return true
+	if _state == State.STATION_HUB and _economy.is_deadline_reached():
+		return true
+	return false
 
 
 func get_last_run_result() -> SiphonRunResult:
@@ -722,6 +734,7 @@ func _on_arena_run_finished(result: SiphonRunResult) -> void:
 		)
 		_sync_station_economy_ui()
 	_notify_gameplay_stop_if_needed()
+	_sync_toast_modal_visibility()
 	aether_energy_changed.emit(_economy.aether_energy)
 	_emit_quota_changed()
 	run_completed.emit(result)
@@ -742,18 +755,12 @@ func _commit_orbital_strike(
 	var completions: Array[Dictionary] = _economy.apply_quota_credit(credit_amount)
 	if not completions.is_empty():
 		_economy.pending_perk_drafts += completions.size()
-	var triggered_act1: bool = false
 	var newly_completed_act1: bool = false
 	if not _economy.endless_mode:
 		for entry: Dictionary in completions:
 			if int(entry["quota_index"]) == UpgradeCatalog.ACT1_QUOTA_COUNT:
-				triggered_act1 = true
+				newly_completed_act1 = _economy.mark_act1_quota_completed()
 				break
-	if triggered_act1:
-		_pending_act1_is_repeat = _economy.act1_completed
-		newly_completed_act1 = not _economy.act1_completed
-		_economy.act1_completed = true
-		_economy.pending_act1_complete = true
 	if _arena != null:
 		_arena.set_nebula_depletion(_economy.nebula_depletion)
 	_sync_station_full_ui()
@@ -815,6 +822,7 @@ func _route_post_strike_state() -> bool:
 		return true
 	if _state == State.ORBITAL_STRIKE:
 		_set_state(State.STATION_HUB)
+	_sync_toast_modal_visibility()
 	return false
 
 
@@ -830,7 +838,7 @@ func _open_act1_complete() -> void:
 			_economy.nebula_depletion,
 			_economy.legacy_points,
 			_economy.discovered_biomes.size(),
-			_pending_act1_is_repeat,
+			_economy.pending_act1_is_repeat,
 			is_external_links_allowed()
 		)
 
@@ -840,10 +848,36 @@ func _trigger_narrative_beat(beat_id: String, show_toast: bool = true) -> bool:
 		return false
 	var line_text: String = NarrativeCatalog.get_line(beat_id)
 	narrative_beat_triggered.emit(beat_id, line_text)
-	if show_toast and _narrative_toast != null:
-		_narrative_toast.set_layout_context(_state != State.SIPHON_RUN)
-		_narrative_toast.show_beat(beat_id, line_text, _is_gameplay_suspended())
+	if not show_toast or _narrative_toast == null:
+		return true
+	if _is_toast_blocked_by_modal():
+		_deferred_toast_beat_id = beat_id
+		_narrative_toast.hide_toast()
+		return true
+	_narrative_toast.set_layout_context(_state != State.SIPHON_RUN)
+	_narrative_toast.show_beat(beat_id, line_text, _is_gameplay_suspended())
 	return true
+
+
+func _sync_toast_modal_visibility() -> void:
+	if _narrative_toast == null:
+		return
+	if _is_toast_blocked_by_modal():
+		_narrative_toast.hide_toast()
+	elif _state == State.STATION_HUB or _state == State.SIPHON_RUN:
+		_flush_deferred_toast()
+
+
+func _flush_deferred_toast() -> void:
+	if _deferred_toast_beat_id.is_empty() or _narrative_toast == null or _is_toast_blocked_by_modal():
+		return
+	var beat_id: String = _deferred_toast_beat_id
+	_deferred_toast_beat_id = ""
+	var line_text: String = NarrativeCatalog.get_line(beat_id)
+	if line_text.is_empty():
+		return
+	_narrative_toast.set_layout_context(_state != State.SIPHON_RUN)
+	_narrative_toast.show_beat(beat_id, line_text, _is_gameplay_suspended())
 
 
 func _open_next_perk_draft(emit_opened: bool) -> void:
@@ -852,10 +886,12 @@ func _open_next_perk_draft(emit_opened: bool) -> void:
 		_economy.pending_perk_drafts = 0
 		_set_state(State.STATION_HUB)
 		_sync_station_full_ui()
+		_sync_toast_modal_visibility()
 		if _station_hub != null:
 			_station_hub.focus_current_primary()
 		return
 	_set_state(State.PERK_DRAFT)
+	_sync_toast_modal_visibility()
 	_sync_station_economy_ui()
 	if _station_hub != null:
 		_station_hub.open_perk_draft(options.duplicate(), _economy.pending_perk_drafts, _economy)
@@ -953,7 +989,7 @@ func _on_station_turbo_toggled(enabled: bool) -> void:
 
 
 func _on_station_launch_run_requested() -> void:
-	if _state != State.STATION_HUB or _is_gameplay_suspended():
+	if not _is_station_interactable():
 		return
 	if _economy.runs_remaining <= 0:
 		return

@@ -5,6 +5,7 @@ extends RefCounted
 const SHIELD_WARNING_COLOR: Color = Color(1.0, 0.44, 0.34, 1.0)
 const HEAT_READY_COLOR: Color = Color(1.0, 0.78, 0.32, 1.0)
 const HEAT_OVERHEAT_COLOR: Color = Color(1.0, 0.40, 0.28, 1.0)
+const NARROW_WIDTH_THRESHOLD: float = 780.0
 
 
 class ThemeBundle:

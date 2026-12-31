@@ -96,10 +96,13 @@ func is_external_links_allowed() -> bool:
 
 
 func open_external_url(url: String) -> bool:
-	if not external_links_allowed:
+	var trimmed: String = url.strip_edges()
+	if trimmed.is_empty() or not trimmed.begins_with("https://"):
 		return false
-	opened_urls.append(url)
-	return open_url_result
+	if not external_links_allowed or not open_url_result:
+		return false
+	opened_urls.append(trimmed)
+	return true
 
 
 func simulate_pause(paused: bool) -> void:

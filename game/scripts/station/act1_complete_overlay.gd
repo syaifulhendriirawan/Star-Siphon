@@ -9,7 +9,8 @@ signal continue_endless_requested()
 signal new_cycle_requested()
 signal steam_link_requested()
 
-const TOTAL_WEB_BIOMES: int = 2
+const REPEAT_CYCLE_SPEAKER: String = "CYCLE LOG"
+const REPEAT_CYCLE_LINE: String = "Cycle cleared. Legacy Points and biomes carried forward."
 const STACK_BUTTONS_WIDTH_THRESHOLD: float = 640.0
 
 @onready var _card_panel: PanelContainer = %CardPanel
@@ -55,15 +56,15 @@ func configure_overlay(
 	if _earth_stat_label != null:
 		_earth_stat_label.text = "Earth: %.1f%%" % (clampf(restoration, 0.0, 1.0) * 100.0)
 	if _nebula_stat_label != null:
-		_nebula_stat_label.text = "Nebula: %.1f%%" % (clampf(depletion, 0.0, 1.0) * 100.0)
+		_nebula_stat_label.text = "Depleted: %.1f%%" % (clampf(depletion, 0.0, 1.0) * 100.0)
 	if _legacy_stat_label != null:
 		_legacy_stat_label.text = "Legacy: %d" % maxi(0, legacy_points)
 	if _biomes_stat_label != null:
-		_biomes_stat_label.text = "Biomes: %d/%d" % [maxi(0, discovered_biome_count), TOTAL_WEB_BIOMES]
+		_biomes_stat_label.text = "Biomes: %d/%d" % [maxi(0, discovered_biome_count), _count_catalog_biomes()]
 	if _speaker_label != null:
-		_speaker_label.text = NarrativeCatalog.get_speaker_label()
+		_speaker_label.text = REPEAT_CYCLE_SPEAKER if is_repeat_cycle else NarrativeCatalog.get_speaker_label()
 	if _line_label != null:
-		_line_label.text = NarrativeCatalog.get_line(NarrativeCatalog.BEAT_ACT1_COMPLETE)
+		_line_label.text = REPEAT_CYCLE_LINE if is_repeat_cycle else NarrativeCatalog.get_line(NarrativeCatalog.BEAT_ACT1_COMPLETE)
 	visible = true
 	_update_actions_layout()
 	_sync_buttons()
@@ -123,6 +124,14 @@ func get_new_cycle_button() -> Button:
 
 func get_steam_button() -> Button:
 	return _steam_button
+
+
+static func _count_catalog_biomes() -> int:
+	var seen: Dictionary[String, bool] = {}
+	for def: PerkCatalog.PerkDef in PerkCatalog.get_all_defs():
+		if not def.biome_id.is_empty():
+			seen[def.biome_id] = true
+	return seen.size()
 
 
 func _update_actions_layout() -> void:

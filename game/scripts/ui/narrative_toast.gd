@@ -10,7 +10,6 @@ const STATION_TOP_OFFSET_WIDE: float = 96.0
 const STATION_TOP_OFFSET_NARROW: float = 140.0
 const RIGHT_MARGIN: float = 12.0
 const BOTTOM_SAFE_GAP: float = 110.0
-const NARROW_WIDTH_THRESHOLD: float = 780.0
 const MIN_TOAST_WIDTH: float = 280.0
 const MAX_TOAST_WIDTH: float = 380.0
 
@@ -120,16 +119,16 @@ func _layout_toast() -> void:
 	target_w = minf(target_w, maxf(0.0, vp_size.x - RIGHT_MARGIN * 2.0))
 	var top_y: float = RUN_TOP_OFFSET
 	if _in_station:
-		top_y = STATION_TOP_OFFSET_NARROW if vp_size.x < NARROW_WIDTH_THRESHOLD else STATION_TOP_OFFSET_WIDE
+		top_y = STATION_TOP_OFFSET_NARROW if vp_size.x < ScifiTheme.NARROW_WIDTH_THRESHOLD else STATION_TOP_OFFSET_WIDE
 	var max_h: float = maxf(68.0, vp_size.y - BOTTOM_SAFE_GAP - top_y)
-	var min_h: float = _panel.get_combined_minimum_size().y
-	var target_h: float = minf(maxf(min_h, 76.0), max_h)
 	_panel.anchor_left = 1.0
 	_panel.anchor_right = 1.0
 	_panel.anchor_top = 0.0
 	_panel.anchor_bottom = 0.0
 	_panel.offset_left = -RIGHT_MARGIN - target_w
 	_panel.offset_right = -RIGHT_MARGIN
+	var min_h: float = _panel.get_combined_minimum_size().y
+	var target_h: float = minf(maxf(min_h, 76.0), max_h)
 	_panel.offset_top = top_y
 	_panel.offset_bottom = top_y + target_h
 
