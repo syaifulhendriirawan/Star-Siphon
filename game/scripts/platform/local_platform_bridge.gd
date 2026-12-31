@@ -42,6 +42,17 @@ func get_device_type() -> String:
 	)
 
 
+func open_external_url(url: String) -> bool:
+	var trimmed: String = url.strip_edges()
+	if trimmed.is_empty() or not trimmed.begins_with("https://"):
+		return false
+	if not is_external_links_allowed():
+		return false
+	if DisplayServer.get_name() == "headless":
+		return false
+	return OS.shell_open(trimmed) == OK
+
+
 static func resolve_device_type(
 	is_mobile_native: bool,
 	is_web: bool,

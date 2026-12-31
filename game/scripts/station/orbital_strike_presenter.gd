@@ -21,6 +21,8 @@ const BEAT_WARP_DURATION: float = 0.60
 const BEAT_VACUUM_DURATION: float = 0.40
 const BEAT_STRIKE_DURATION: float = 1.40
 const BEAT_SETTLE_DURATION: float = 0.60
+const BEAT_SETTLE_EERIE_DURATION: float = 2.0
+const EERIE_PULLBACK_SCALE: float = 0.88
 const TURBO_TIME_SCALE: float = 0.35
 
 const HITSTOP_DURATION_NORMAL: float = 0.06
@@ -46,6 +48,7 @@ var _nebula_material: ShaderMaterial = null
 var _beat: Beat = Beat.IDLE
 var _beat_elapsed: float = 0.0
 var _turbo_active: bool = false
+var _eerie_contrast_active: bool = false
 var _paused: bool = false
 var _auto_step_enabled: bool = true
 
@@ -147,16 +150,16 @@ func set_biome_visuals(crystal_forest: float, ion_aurora: float) -> void:
 	_apply_shader_uniforms()
 
 
-func get_total_duration(turbo: bool) -> float:
+func get_total_duration(turbo: bool, eerie_contrast: bool = false) -> float:
 	return (
 		get_beat_duration(Beat.WARP_SNAP_BACK, turbo)
 		+ get_beat_duration(Beat.VACUUM_SILENCE, turbo)
 		+ get_beat_duration(Beat.ORBITAL_STRIKE, turbo)
-		+ get_beat_duration(Beat.SETTLE, turbo)
+		+ get_beat_duration(Beat.SETTLE, turbo, eerie_contrast)
 	)
 
 
-func get_beat_duration(beat: Beat, turbo: bool) -> float:
+func get_beat_duration(beat: Beat, turbo: bool, eerie_contrast: bool = false) -> float:
 	var scale: float = TURBO_TIME_SCALE if turbo else 1.0
 	match beat:
 		Beat.WARP_SNAP_BACK:
@@ -166,7 +169,8 @@ func get_beat_duration(beat: Beat, turbo: bool) -> float:
 		Beat.ORBITAL_STRIKE:
 			return BEAT_STRIKE_DURATION * scale
 		Beat.SETTLE:
-			return BEAT_SETTLE_DURATION * scale
+			var base_dur: float = BEAT_SETTLE_EERIE_DURATION if eerie_contrast else BEAT_SETTLE_DURATION
+			return base_dur * scale
 		_:
 			return 0.0
 
@@ -176,11 +180,13 @@ func start_strike(
 	from_depletion: float,
 	target_restoration: float,
 	target_depletion: float,
-	turbo: bool
+	turbo: bool,
+	eerie_contrast: bool = false
 ) -> bool:
 	if _beat != Beat.IDLE:
 		return false
 	_turbo_active = turbo
+	_eerie_contrast_active = eerie_contrast
 	_from_restoration = clampf(from_restoration, 0.0, 1.0)
 	_from_depletion = clampf(from_depletion, 0.0, 1.0)
 	_target_restoration = clampf(target_restoration, 0.0, 1.0)
@@ -211,7 +217,7 @@ func step_sequence(dt: float) -> void:
 	_update_flash_and_shake(dt)
 
 	while _beat != Beat.IDLE:
-		var dur: float = get_beat_duration(_beat, _turbo_active)
+		var dur: float = get_beat_duration(_beat, _turbo_active, _eerie_contrast_active)
 		if dur <= 0.0 or _beat_elapsed < dur:
 			break
 		_beat_elapsed -= dur
@@ -232,6 +238,7 @@ func cancel_strike() -> void:
 	_set_vacuum_silence(false)
 	_beat = Beat.IDLE
 	_beat_elapsed = 0.0
+	_eerie_contrast_active = false
 	_impact_committed = false
 	_reset_visuals()
 	_apply_shader_uniforms()
@@ -271,6 +278,10 @@ func is_hitstop_active() -> bool:
 
 func is_striking() -> bool:
 	return _beat != Beat.IDLE
+
+
+func is_eerie_contrast_active() -> bool:
+	return _eerie_contrast_active
 
 
 func get_current_beat() -> Beat:
@@ -335,6 +346,7 @@ func _enter_beat(next_beat: Beat, sync_visuals: bool = true) -> void:
 			if _charge_particles != null:
 				_charge_particles.emitting = false
 		Beat.IDLE:
+			_eerie_contrast_active = false
 			_set_vacuum_silence(false)
 			_reset_visuals()
 			_apply_shader_uniforms()
@@ -420,11 +432,15 @@ func _update_beat_visuals() -> void:
 				_beam_visual.visible = true
 				_beam_visual.modulate.a = clampf(1.0 - maxf(0.0, t - 0.65) / 0.35, 0.0, 1.0)
 		Beat.SETTLE:
-			var dur: float = maxf(0.001, get_beat_duration(Beat.SETTLE, _turbo_active))
+			var dur: float = maxf(0.001, get_beat_duration(Beat.SETTLE, _turbo_active, _eerie_contrast_active))
 			var t: float = clampf(_beat_elapsed / dur, 0.0, 1.0)
 			var ease_t: float = 1.0 - pow(1.0 - t, 2.0)
 			_apply_camera_shake()
-			_world_pivot.scale = Vector2.ONE
+			if _eerie_contrast_active:
+				var pullback: float = lerpf(1.0, EERIE_PULLBACK_SCALE, ease_t)
+				_world_pivot.scale = Vector2(pullback, pullback)
+			else:
+				_world_pivot.scale = Vector2.ONE
 			if _beam_visual != null:
 				_beam_visual.visible = t < 0.45
 				_beam_visual.modulate.a = maxf(0.0, 1.0 - ease_t * 2.2)

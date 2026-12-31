@@ -370,3 +370,69 @@ static func _register_station_drawer_variations(theme: Theme, btn_disabled: Styl
 	theme.set_stylebox("focus", "PerkSelectButton", perk_btn_hover)
 	theme.set_stylebox("pressed", "PerkSelectButton", tab_active)
 	theme.set_stylebox("disabled", "PerkSelectButton", compact_disabled)
+
+	# --- Dr. Nara Narrative Toast variations (all fonts >= 18px) ---
+	var toast_panel := StyleBoxFlat.new()
+	toast_panel.bg_color = Color(0.04, 0.08, 0.16, 0.90)
+	toast_panel.border_color = Color(0.30, 0.90, 0.98, 0.85)
+	toast_panel.set_border_width_all(2)
+	toast_panel.set_corner_radius_all(7)
+	toast_panel.content_margin_left = 10.0
+	toast_panel.content_margin_right = 10.0
+	toast_panel.content_margin_top = 8.0
+	toast_panel.content_margin_bottom = 8.0
+	theme.set_type_variation(&"NarrativeToastPanel", &"PanelContainer")
+	theme.set_stylebox("panel", "NarrativeToastPanel", toast_panel)
+
+	theme.set_type_variation(&"NarrativeSpeakerLabel", &"Label")
+	theme.set_font_size("font_size", "NarrativeSpeakerLabel", 18)
+	theme.set_color("font_color", "NarrativeSpeakerLabel", Color(0.34, 0.96, 0.92, 1.0))
+
+	theme.set_type_variation(&"NarrativeLineLabel", &"Label")
+	theme.set_font_size("font_size", "NarrativeLineLabel", 18)
+	theme.set_color("font_color", "NarrativeLineLabel", Color(0.92, 0.98, 1.0, 1.0))
+
+	# --- Act 1 Complete overlay variations (all fonts >= 18px) ---
+	var act1_card := StyleBoxFlat.new()
+	act1_card.bg_color = Color(0.04, 0.08, 0.16, 0.95)
+	act1_card.border_color = Color(0.28, 0.96, 0.78, 0.90)
+	act1_card.set_border_width_all(2)
+	act1_card.set_corner_radius_all(8)
+	act1_card.content_margin_left = 14.0
+	act1_card.content_margin_right = 14.0
+	act1_card.content_margin_top = 10.0
+	act1_card.content_margin_bottom = 10.0
+	theme.set_type_variation(&"Act1CardPanel", &"PanelContainer")
+	theme.set_stylebox("panel", "Act1CardPanel", act1_card)
+
+	var act1_narration := StyleBoxFlat.new()
+	act1_narration.bg_color = Color(0.06, 0.12, 0.22, 0.90)
+	act1_narration.border_color = Color(0.28, 0.80, 0.94, 0.65)
+	act1_narration.set_border_width_all(1)
+	act1_narration.set_corner_radius_all(6)
+	act1_narration.content_margin_left = 8.0
+	act1_narration.content_margin_right = 8.0
+	act1_narration.content_margin_top = 6.0
+	act1_narration.content_margin_bottom = 6.0
+	theme.set_type_variation(&"Act1NarrationPanel", &"PanelContainer")
+	theme.set_stylebox("panel", "Act1NarrationPanel", act1_narration)
+
+	theme.set_type_variation(&"Act1TitleLabel", &"Label")
+	theme.set_font_size("font_size", "Act1TitleLabel", 22)
+	theme.set_color("font_color", "Act1TitleLabel", Color(0.36, 0.98, 0.82, 1.0))
+
+	theme.set_type_variation(&"Act1StatLabel", &"Label")
+	theme.set_font_size("font_size", "Act1StatLabel", 18)
+	theme.set_color("font_color", "Act1StatLabel", Color(0.92, 0.98, 1.0, 1.0))
+
+	var act1_btn_normal := blackout_btn_normal.duplicate() as StyleBoxFlat
+	act1_btn_normal.border_color = Color(0.34, 0.94, 0.84, 0.90)
+	var act1_btn_hover := blackout_btn_hover.duplicate() as StyleBoxFlat
+	act1_btn_hover.border_color = Color(0.72, 1.0, 0.94, 1.0)
+	theme.set_type_variation(&"Act1ActionButton", &"Button")
+	theme.set_font_size("font_size", "Act1ActionButton", 18)
+	theme.set_stylebox("normal", "Act1ActionButton", act1_btn_normal)
+	theme.set_stylebox("hover", "Act1ActionButton", act1_btn_hover)
+	theme.set_stylebox("focus", "Act1ActionButton", act1_btn_hover)
+	theme.set_stylebox("pressed", "Act1ActionButton", tab_active)
+	theme.set_stylebox("disabled", "Act1ActionButton", compact_disabled)
