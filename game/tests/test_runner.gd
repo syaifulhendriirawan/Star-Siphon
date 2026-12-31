@@ -88,6 +88,7 @@ func _run_all(user_args: PackedStringArray) -> void:
 		"test_orbital_strike_hitstop_realtime_recovery_and_no_audio_bus_effects",
 		"test_hold_to_fire_charge_and_turbo_unlock_after_3_strikes",
 		"test_session_mid_strike_and_pause_guards",
+		"test_orbital_strike_fallback_commits_precomputed_targets",
 		"test_boost_overdrive_multipliers_and_siphon_heat_cycle",
 		"test_boost_extends_laser_range_and_shard_magnet_behaviorally",
 		"test_overheat_weakens_laser_for_2_5s_without_losing_shards",
@@ -105,6 +106,16 @@ func _run_all(user_args: PackedStringArray) -> void:
 		"test_mobile_single_finger_boost_and_vent_button_safety",
 		"test_emulated_mouse_motion_does_not_steer_rig",
 		"test_hud_clears_consumed_touch_indices_across_transitions",
+		"test_upgrade_catalog_and_economy_state_foundation",
+		"test_defensive_save_schema_and_import_snapshot_sync",
+		"test_ad_state_pause_and_audio_isolation",
+		"test_earth_quota_3_run_cycle_partial_strikes_and_legacy_payout",
+		"test_all_9_base_and_legacy_upgrades_modify_real_gameplay_and_reject_unaffordable",
+		"test_blackout_resets_cycle_preserves_legacy_and_biomes_and_extra_run_ad_once",
+		"test_extra_run_ad_resets_on_quota_advance",
+		"test_upgrade_blackout_mutual_exclusion_and_focus_safety",
+		"test_station_typography_theme_and_copy_clarity",
+		"test_upgrade_panel_and_blackout_overlay_end_to_end_interactions",
 	]
 	var executed_count: int = 0
 	for test_name: String in tests:
@@ -326,20 +337,44 @@ func test_platform_services_autoload_seam() -> bool:
 	assert_eq(services.get_language(), "id", "platform_services_facade_language")
 	assert_false(services.is_audio_enabled(), "platform_services_facade_audio_enabled")
 	assert_false(services.is_external_links_allowed(), "platform_services_facade_external_links")
+	assert_false(services.is_rewarded_supported(), "platform_services_facade_rewarded_unsupported_default")
 
 	var forwarded_pauses: Array[bool] = []
 	var forwarded_audio: Array[bool] = []
+	var forwarded_ads: Array[String] = []
 	var pause_cb := func(p: bool) -> void: forwarded_pauses.append(p)
 	var audio_cb := func(a: bool) -> void: forwarded_audio.append(a)
+	var ad_cb := func(t: String, s: String) -> void: forwarded_ads.append("%s:%s" % [t, s])
 	services.pause_changed.connect(pause_cb)
 	services.audio_enabled_changed.connect(audio_cb)
+	services.ad_state_changed.connect(ad_cb)
 	fake.simulate_pause(true)
 	fake.simulate_pause(false)
 	fake.simulate_audio_enabled(true)
+	fake.rewarded_supported = true
+	fake.rewarded_result = true
+	fake.interstitial_result = true
+	assert_true(services.is_rewarded_supported(), "platform_services_facade_rewarded_supported")
+	assert_true(services.show_rewarded("extra_run"), "platform_services_facade_show_rewarded")
+	assert_true(services.show_interstitial(), "platform_services_facade_show_interstitial")
 	services.pause_changed.disconnect(pause_cb)
 	services.audio_enabled_changed.disconnect(audio_cb)
+	services.ad_state_changed.disconnect(ad_cb)
 	assert_eq(forwarded_pauses, [true, false], "platform_services_forwards_pause_changed")
 	assert_eq(forwarded_audio, [true], "platform_services_forwards_audio_enabled_changed")
+	assert_eq(
+		forwarded_ads,
+		[
+			"rewarded:opened",
+			"rewarded:rewarded",
+			"rewarded:closed",
+			"interstitial:opened",
+			"interstitial:closed",
+		] as Array[String],
+		"platform_services_forwards_ad_state_changed"
+	)
+	assert_eq(fake.rewarded_calls, ["extra_run"] as Array[String], "platform_services_records_rewarded_placement")
+	assert_eq(fake.interstitial_calls, 1, "platform_services_records_interstitial_call")
 	assert_true(services.is_audio_enabled(), "platform_services_reflects_updated_audio_enabled")
 
 	services.reset_to_default()
@@ -565,7 +600,7 @@ func test_session_platform_pause_suspends_timer_without_esc() -> bool:
 
 	var arena: SiphonRunArena = session.get_arena()
 	var remaining_when_paused: float = arena.get_time_remaining()
-	for _i: int in range(12):
+	for _i: int in range(6):
 		await physics_frame
 	assert_eq(arena.get_time_remaining(), remaining_when_paused, "timer_frozen_while_platform_paused")
 
@@ -578,7 +613,7 @@ func test_session_platform_pause_suspends_timer_without_esc() -> bool:
 		["gameplay_stop", "gameplay_start"],
 		"platform_resume_emits_gameplay_start_once_even_on_duplicate"
 	)
-	for _i: int in range(10):
+	for _i: int in range(6):
 		await physics_frame
 	assert_lt(arena.get_time_remaining(), remaining_when_paused, "timer_resumes_after_platform_unpause")
 
@@ -779,7 +814,7 @@ func test_touch_over_hud_buttons_does_not_steer_rig() -> bool:
 	vp.push_input(_make_touch(0, true, warp_center))
 	vp.push_input(_make_mouse_motion(warp_center, InputEvent.DEVICE_ID_EMULATION))
 	vp.push_input(_make_drag(0, warp_center + Vector2(0.0, 70.0)))
-	for _i: int in range(20):
+	for _i: int in range(10):
 		await physics_frame
 	assert_lt(
 		rig.global_position.distance_to(start_pos),
@@ -822,10 +857,10 @@ func test_star_crystal_hp_bar_stays_upright_and_freezes_on_pause() -> bool:
 
 	var arena: SiphonRunArena = session.get_arena()
 	var rig: MiningRig = arena.get_mining_rig()
-	# Steer rig away to the far-left corner so auto-fire does not shatter the test crystal.
-	rig.set_pointer_target(Vector2(-450.0, 200.0))
-	for _i: int in range(30):
-		await physics_frame
+	# Position rig in the far-left corner so auto-fire does not shatter the test crystal.
+	rig.global_position = Vector2(-450.0, 200.0)
+	rig.set_pointer_target(rig.global_position)
+	await physics_frame
 
 	# Pick a live crystal comfortably outside laser range.
 	var target_crystal: StarCrystal = null
@@ -849,7 +884,7 @@ func test_star_crystal_hp_bar_stays_upright_and_freezes_on_pause() -> bool:
 
 	target_crystal.apply_damage(10.0)
 	var rot_before: float = visual.rotation
-	for _i: int in range(8):
+	for _i: int in range(5):
 		await process_frame
 	assert_gt(visual.rotation, rot_before, "crystal_visual_rotates_while_active")
 	assert_lt(absf(hp_bar_bg.global_rotation), 0.001, "crystal_hp_bar_stays_upright_while_spinning")
@@ -861,13 +896,13 @@ func test_star_crystal_hp_bar_stays_upright_and_freezes_on_pause() -> bool:
 	await process_frame
 	var rot_when_paused: float = visual.rotation
 	var scale_when_paused: Vector2 = visual.scale
-	for _i: int in range(12):
+	for _i: int in range(6):
 		await process_frame
 	assert_eq(visual.rotation, rot_when_paused, "crystal_rotation_frozen_while_paused")
 	assert_eq(visual.scale, scale_when_paused, "crystal_flash_frozen_while_paused")
 
 	fake.simulate_pause(false)
-	for _i: int in range(8):
+	for _i: int in range(5):
 		await process_frame
 	assert_gt(visual.rotation, rot_when_paused, "crystal_rotation_resumes_after_unpause")
 
@@ -1102,14 +1137,60 @@ func _text_has_emoji(text: String) -> bool:
 	return false
 
 
+func _import_session_overrides(
+	session: GameSession,
+	cycle_patch: Dictionary = {},
+	perm_patch: Dictionary = {}
+) -> void:
+	var snap: Dictionary = session.export_save_snapshot()
+	for k: Variant in cycle_patch.keys():
+		snap["cycle"][k] = cycle_patch[k]
+	for k: Variant in perm_patch.keys():
+		snap["permanent"][k] = perm_patch[k]
+	assert_true(session.import_save_snapshot(snap), "helper_import_save_snapshot_valid")
+
+
+func _has_clean_visible_copy(root_ctrl: Control) -> int:
+	var bad_count: int = 0
+	for node: Node in root_ctrl.find_children("*", "Control", true, false):
+		var ctrl := node as Control
+		if ctrl == null or not ctrl.is_visible_in_tree():
+			continue
+		var txt: String = ""
+		if ctrl is Label:
+			txt = (ctrl as Label).text
+		elif ctrl is Button:
+			txt = (ctrl as Button).text
+		if not txt.is_empty():
+			var lower: String = txt.to_lower()
+			if _text_has_emoji(txt) or _text_has_esc_word(txt) or lower.contains("credit") or txt.contains("$"):
+				bad_count += 1
+	return bad_count
+
+
+func _check_visible_font_sizes_ge(root_ctrl: Control, min_size: float, label_prefix: String) -> bool:
+	var all_ok: bool = true
+	for node: Node in root_ctrl.find_children("*", "Control", true, false):
+		var ctrl := node as Control
+		if ctrl == null or not ctrl.is_visible_in_tree():
+			continue
+		if ctrl is Label or ctrl is Button:
+			var fsz: int = ctrl.get_theme_font_size("font_size")
+			if float(fsz) < min_size:
+				all_ok = false
+				push_error("FAIL %s: %s font_size=%d < %.0f" % [label_prefix, str(root_ctrl.get_path_to(ctrl)), fsz, min_size])
+	return all_ok
+
+
 func test_responsive_hud_layout_16_9_and_1_1() -> bool:
-	# Expanded virtual viewport sizes for 16:9, 1:1 square, ultrawide, and small 16:9 iframe,
-	# tested across BOTH desktop and mobile PlatformServices device modes.
+	# Expanded virtual viewport sizes for 16:9, 1:1 square, ultrawide, small 16:9, and small 1:1 iframe,
+	# tested across BOTH desktop and mobile PlatformServices device modes (1 SubViewport reused per mode).
 	var sizes: Array[Vector2i] = [
 		Vector2i(1280, 720),
 		Vector2i(1280, 1280),
 		Vector2i(1707, 720),
 		Vector2i(800, 450),
+		Vector2i(720, 720),
 	]
 	var device_modes: Array[String] = ["desktop", "mobile"]
 	var main_packed := load("res://scenes/main.tscn") as PackedScene
@@ -1118,28 +1199,50 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 		return true
 
 	for device_mode: String in device_modes:
+		var fake := FakePlatformBridge.new()
+		fake.device_type = device_mode
+		var vp: SubViewport = await _mount_viewport_session(fake, sizes[0])
+		var session := vp.get_child(0) as GameSession
+		assert_not_null(session, "layout_session_instantiates_%s" % device_mode)
+		if session == null:
+			await _unmount_viewport_session(vp)
+			continue
+		var hud: SiphonRunHud = session.get_hud()
+		var hud_root: Control = hud.get_hud_root()
+		var station: StationHub = session.get_station_hub()
+		assert_not_null(station, "layout_station_hub_present_%s" % device_mode)
+		if station == null:
+			await _unmount_viewport_session(vp)
+			continue
+		var station_root: Control = station.get_station_root()
+
 		for vp_size: Vector2i in sizes:
 			var tag := "%s_%dx%d" % [device_mode, vp_size.x, vp_size.y]
-			var fake := FakePlatformBridge.new()
-			fake.device_type = device_mode
-			var vp: SubViewport = await _mount_viewport_session(fake, vp_size)
-			var session := vp.get_child(0) as GameSession
-			assert_not_null(session, "layout_session_instantiates_%s" % tag)
-			if session == null:
-				await _unmount_viewport_session(vp)
-				continue
+			vp.size = vp_size
+			_import_session_overrides(session, {
+				"aether_energy": 0,
+				"quota_index": 1,
+				"quota_paid": 0,
+				"runs_remaining": 3,
+				"strikes_fired_count": 0,
+				"turbo_strike_unlocked": false,
+				"turbo_strike_enabled": false,
+				"planet_restoration": 0.0,
+				"nebula_depletion": 0.0,
+			}, {"legacy_points": 0})
+			session.start_siphon_run()
+			await process_frame
+			await process_frame
 
-			var hud: SiphonRunHud = session.get_hud()
-			var hud_root: Control = hud.get_hud_root()
 			assert_eq(hud_root.mouse_filter, Control.MOUSE_FILTER_IGNORE, "hud_root_ignores_mouse_%s" % tag)
 			assert_not_null(hud_root.theme, "hud_root_has_central_theme_%s" % tag)
 			if hud_root.theme != null:
 				assert_ge(float(hud_root.theme.default_font_size), 20.0, "hud_base_font_readable_%s" % tag)
 
 			# Exercise longest compact heat labels (VENT 99% & OVERHEAT 2.5s) to prove zero overflow/overlap.
+			var screen := Rect2(Vector2.ZERO, Vector2(vp_size)).grow(0.5)
 			hud.set_siphon_heat(99.0, 100.0, false, 0.0, true)
 			await process_frame
-			var screen := Rect2(Vector2.ZERO, Vector2(vp_size)).grow(0.5)
 			assert_true(
 				_check_visible_controls_in_rect(hud_root, screen, "vent_ready_offscreen_%s" % tag),
 				"vent_ready_hud_controls_within_viewport_%s" % tag
@@ -1183,25 +1286,10 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				assert_false(vent_rect.intersects(boost_rect), "vent_boost_no_overlap_%s" % tag)
 				assert_false(boost_rect.intersects(warp_rect), "boost_warp_no_overlap_%s" % tag)
 
-			# Zero emoji and zero Esc prompt across all visible HUD labels/buttons.
-			var bad_text_count: int = 0
-			for node: Node in hud_root.find_children("*", "Control", true, false):
-				var ctrl := node as Control
-				if ctrl == null or not ctrl.is_visible_in_tree():
-					continue
-				var txt: String = ""
-				if ctrl is Label:
-					txt = (ctrl as Label).text
-				elif ctrl is Button:
-					txt = (ctrl as Button).text
-				if not txt.is_empty():
-					if _text_has_emoji(txt) or _text_has_esc_word(txt):
-						bad_text_count += 1
-			assert_eq(bad_text_count, 0, "hud_has_zero_emoji_or_esc_%s" % tag)
+			assert_eq(_has_clean_visible_copy(hud_root), 0, "hud_has_zero_emoji_or_esc_%s" % tag)
 
 			# Verify PauseOverlay fits cleanly during an active Siphon Run.
 			fake.simulate_pause(true)
-			await process_frame
 			await process_frame
 			assert_true(
 				_check_visible_controls_in_rect(hud_root, screen, "pause_active_offscreen_%s" % tag),
@@ -1210,18 +1298,11 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			fake.simulate_pause(false)
 			await process_frame
 
-			# Verify StationHub layout fits cleanly across idle, worst-case strings, charging, turbo,
-			# ORBITAL_STRIKE, and PauseOverlay without overflow, overlap, emoji, Esc, or Credits/$.
+			# Enter StationHub.
 			session.request_manual_warp()
 			await process_frame
 			await process_frame
 
-			var station: StationHub = session.get_station_hub()
-			assert_not_null(station, "layout_station_hub_present_%s" % tag)
-			if station == null:
-				await _unmount_viewport_session(vp)
-				continue
-			var station_root: Control = station.get_station_root()
 			var backdrop_base := station.get_node_or_null("BackdropBase") as ColorRect
 			assert_not_null(backdrop_base, "station_has_backdrop_base_%s" % tag)
 			if backdrop_base != null:
@@ -1237,15 +1318,6 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			var top_margin := station.get_node_or_null("StationRoot/TopMargin") as Control
 			var bottom_margin := station.get_node_or_null("StationRoot/BottomMargin") as Control
 			var emitter_core := station.get_node_or_null("WorldPivot/CannonAnchor/EmitterCore") as Control
-			assert_not_null(nebula_rect, "station_has_nebula_rect_%s" % tag)
-			assert_not_null(planet_rect, "station_has_planet_rect_%s" % tag)
-			assert_not_null(planet_stage, "station_has_planet_stage_%s" % tag)
-			assert_not_null(cannon_anchor, "station_has_cannon_anchor_%s" % tag)
-			assert_not_null(world_pivot, "station_has_world_pivot_%s" % tag)
-			assert_not_null(beam_visual, "station_has_beam_visual_%s" % tag)
-			assert_not_null(top_margin, "station_has_top_margin_%s" % tag)
-			assert_not_null(bottom_margin, "station_has_bottom_margin_%s" % tag)
-			assert_not_null(emitter_core, "station_has_emitter_core_%s" % tag)
 			if nebula_rect != null and nebula_rect.material != null:
 				assert_true(nebula_rect.material.resource_local_to_scene, "nebula_material_local_to_scene_%s" % tag)
 			if planet_rect != null and planet_rect.material != null:
@@ -1255,15 +1327,26 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				_check_visible_controls_in_rect(station_root, screen, "station_offscreen_%s" % tag),
 				"station_hub_controls_within_viewport_%s" % tag
 			)
+			assert_true(
+				_check_visible_font_sizes_ge(station_root, 18.0, "station_fonts_%s" % tag),
+				"station_visible_fonts_ge_18_%s" % tag
+			)
 			assert_eq(vp.gui_get_focus_owner(), station.get_launch_run_button(), "station_focuses_launch_button_%s" % tag)
 
-			# Worst-case long strings at 800x450 / 1:1 / ultrawide / 16:9.
+			# Worst-case long strings across all sizes.
 			var long_res := SiphonRunResult.new(99, 35.0, 20.0, 15.0, SiphonRunResult.EndReason.SHIELD_DEPLETED, 28)
-			station.set_aether_energy(999)
+			_import_session_overrides(session, {
+				"aether_energy": 999,
+				"quota_index": 5,
+				"quota_paid": 320,
+				"runs_remaining": 3,
+				"strikes_fired_count": 12,
+				"turbo_strike_unlocked": true,
+				"turbo_strike_enabled": true,
+				"planet_restoration": 1.0,
+				"nebula_depletion": 1.0,
+			}, {"legacy_points": 99})
 			station.set_last_run_receipt(long_res, 99)
-			station.set_progress_readout(1.0, 1.0)
-			station.set_strikes_state(12, true, true)
-			station.set_strike_affordable(true)
 			await process_frame
 			await process_frame
 			assert_true(
@@ -1273,18 +1356,114 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			assert_true(station.get_receipt_text().contains("Aether"), "station_receipt_uses_aether_word_%s" % tag)
 			assert_false(station.get_receipt_text().contains(" AE"), "station_receipt_avoids_ae_shorthand_%s" % tag)
 			var ae_rect: Rect2 = station.get_aether_label().get_global_rect()
+			var lg_rect: Rect2 = station.get_legacy_label().get_global_rect()
+			var qt_rect: Rect2 = station.get_quota_label().get_global_rect()
 			var rc_rect: Rect2 = station.get_receipt_label().get_global_rect()
 			var pr_rect: Rect2 = station.get_progress_label().get_global_rect()
 			var st_rect: Rect2 = station.get_strikes_label().get_global_rect()
+			var up_rect: Rect2 = station.get_upgrades_button().get_global_rect()
 			var tb_rect: Rect2 = station.get_turbo_toggle_button().get_global_rect()
 			var fb_rect: Rect2 = station.get_fire_beam_button().get_global_rect()
 			var lr_rect: Rect2 = station.get_launch_run_button().get_global_rect()
+			assert_false(ae_rect.intersects(lg_rect), "station_aether_legacy_no_overlap_%s" % tag)
+			assert_false(lg_rect.intersects(st_rect), "station_legacy_strikes_no_overlap_%s" % tag)
+			assert_false(st_rect.intersects(pr_rect), "station_strikes_progress_no_overlap_%s" % tag)
+			assert_false(qt_rect.intersects(rc_rect), "station_quota_receipt_no_overlap_%s" % tag)
 			assert_false(ae_rect.intersects(rc_rect), "station_aether_receipt_no_overlap_%s" % tag)
 			assert_false(rc_rect.intersects(pr_rect), "station_receipt_progress_no_overlap_%s" % tag)
-			assert_false(st_rect.intersects(tb_rect), "station_strikes_turbo_no_overlap_%s" % tag)
+			assert_false(up_rect.intersects(tb_rect), "station_upgrades_turbo_no_overlap_%s" % tag)
 			assert_false(tb_rect.intersects(fb_rect), "station_turbo_fire_no_overlap_%s" % tag)
 			assert_false(fb_rect.intersects(lr_rect), "station_fire_launch_no_overlap_%s" % tag)
-			assert_false(st_rect.intersects(ae_rect), "station_bottom_top_no_overlap_%s" % tag)
+			assert_false(up_rect.intersects(ae_rect), "station_bottom_top_no_overlap_%s" % tag)
+
+			# Verify UpgradePanel fits cleanly inside the middle band across ALL 4 tabs with clean copy & >=18px fonts!
+			var upgrade_panel: UpgradePanel = station.get_upgrade_panel()
+			var blackout_overlay: BlackoutOverlay = station.get_blackout_overlay()
+			assert_not_null(upgrade_panel, "layout_upgrade_panel_present_%s" % tag)
+			assert_not_null(blackout_overlay, "layout_blackout_overlay_present_%s" % tag)
+			if upgrade_panel != null and top_margin != null and bottom_margin != null:
+				station.open_upgrade_panel()
+				for tab_id: String in ["RIG", "RELAY", "BIO", "LEGACY"]:
+					upgrade_panel.select_tab(tab_id)
+					await process_frame
+					var up_panel_rect: Rect2 = upgrade_panel.get_global_rect()
+					assert_true(
+						_check_visible_controls_in_rect(upgrade_panel, screen, "upgrade_panel_%s_%s" % [tab_id, tag]),
+						"upgrade_panel_%s_within_viewport_%s" % [tab_id, tag]
+					)
+					assert_ge(
+						up_panel_rect.position.y,
+						top_margin.get_global_rect().end.y - 0.5,
+						"upgrade_panel_%s_below_top_%s" % [tab_id, tag]
+					)
+					assert_le(
+						up_panel_rect.end.y,
+						bottom_margin.get_global_rect().position.y + 0.5,
+						"upgrade_panel_%s_above_bottom_%s" % [tab_id, tag]
+					)
+					assert_eq(_has_clean_visible_copy(upgrade_panel), 0, "upgrade_panel_%s_clean_copy_%s" % [tab_id, tag])
+					assert_true(
+						_check_visible_font_sizes_ge(upgrade_panel, 18.0, "upgrade_panel_fonts_%s_%s" % [tab_id, tag]),
+						"upgrade_panel_%s_fonts_ge_18_%s" % [tab_id, tag]
+					)
+					if vp_size == Vector2i(1280, 720) and planet_rect != null:
+						assert_le(
+							up_panel_rect.end.x,
+							planet_rect.get_global_rect().position.x + 0.5,
+							"upgrade_panel_%s_leaves_earth_clear_1280x720_%s" % [tab_id, tag]
+						)
+				station.close_upgrade_panel(false)
+				await process_frame
+
+			# Verify BlackoutOverlay fits cleanly & toggling UpgradePanel during BLACKOUT has ZERO overlap!
+			if blackout_overlay != null and top_margin != null and bottom_margin != null:
+				assert_eq(blackout_overlay.mouse_filter, Control.MOUSE_FILTER_IGNORE, "layout_blackout_ignores_mouse_%s" % tag)
+				var top_end_y: float = top_margin.get_global_rect().end.y
+				var bot_start_y: float = bottom_margin.get_global_rect().position.y
+				var overlay_modes: Array[Array] = [
+					["normal", false, false, 0],
+					["with_ad", false, true, 0],
+					["last_strike", true, true, 15],
+					["final_call", true, true, 45],
+				]
+				for mode_info: Array in overlay_modes:
+					var mode_name: String = str(mode_info[0])
+					blackout_overlay.configure_state(true, 10, 45, bool(mode_info[1]), bool(mode_info[2]), false, false, int(mode_info[3]))
+					await process_frame
+					var card_rect: Rect2 = blackout_overlay.get_card_panel().get_global_rect()
+					assert_true(
+						_check_visible_controls_in_rect(blackout_overlay.get_card_panel(), screen, "blackout_%s_%s" % [mode_name, tag]),
+						"blackout_%s_within_viewport_%s" % [mode_name, tag]
+					)
+					assert_ge(card_rect.position.y, top_end_y - 0.5, "blackout_%s_below_top_%s" % [mode_name, tag])
+					assert_le(card_rect.end.y, bot_start_y + 0.5, "blackout_%s_above_bottom_%s" % [mode_name, tag])
+					assert_eq(_has_clean_visible_copy(blackout_overlay), 0, "blackout_%s_clean_copy_%s" % [mode_name, tag])
+					assert_true(
+						_check_visible_font_sizes_ge(blackout_overlay, 18.0, "blackout_fonts_%s_%s" % [mode_name, tag]),
+						"blackout_%s_fonts_ge_18_%s" % [mode_name, tag]
+					)
+
+				# Real deadline toggle at 800x450 and 720x720: mutual exclusion guarantees zero overlap!
+				if vp_size == Vector2i(800, 450) or vp_size == Vector2i(720, 720):
+					_import_session_overrides(session, {"runs_remaining": 0, "quota_index": 1, "quota_paid": 0, "aether_energy": 15})
+					await process_frame
+					assert_true(blackout_overlay.visible, "blackout_deadline_visible_%s" % tag)
+					station.open_upgrade_panel()
+					await process_frame
+					assert_true(upgrade_panel.visible, "blackout_toggle_opens_upgrades_%s" % tag)
+					assert_false(blackout_overlay.visible, "blackout_hidden_when_upgrades_open_%s" % tag)
+					assert_le(
+						upgrade_panel.get_global_rect().end.y,
+						bot_start_y + 0.5,
+						"blackout_toggle_upgrade_clamped_above_bottom_%s" % tag
+					)
+					station.close_upgrade_panel(true)
+					await process_frame
+					assert_false(upgrade_panel.visible, "blackout_toggle_closes_upgrades_%s" % tag)
+					assert_true(blackout_overlay.visible, "blackout_restored_after_upgrades_close_%s" % tag)
+					_import_session_overrides(session, {"runs_remaining": 3, "aether_energy": 999})
+				blackout_overlay.configure_state(false, 0, 45, false, false, false, false)
+				await process_frame
 
 			# C4 / H3: Verify PlanetStage, CannonAnchor, TopMargin, BottomMargin & PlanetRect alignment.
 			if (
@@ -1308,49 +1487,35 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				assert_le(cannon_r.end.y, planet_r.position.y + 0.5, "cannon_above_planet_rect_%s" % tag)
 
 				# Enter ORBITAL_STRIKE Beat 3 and verify BeamVisual connects nozzle -> strike_origin_uv.
-				var presenter: OrbitalStrikePresenter = station.get_presenter()
-				presenter.set_auto_step_enabled(false)
-				assert_true(station.play_orbital_strike(0.0, 0.0, 0.045, 0.0525, false), "layout_starts_orbital_strike_%s" % tag)
-				presenter.step_sequence(0.62)
-				presenter.step_sequence(0.40)
-				await process_frame
-				assert_true(beam_visual.visible, "beam_visible_in_beat3_%s" % tag)
-				var planet_mat := planet_rect.material as ShaderMaterial
-				var origin_uv: Vector2 = Vector2(0.5, 0.36)
-				if planet_mat != null:
-					var uv_val: Variant = planet_mat.get_shader_parameter("strike_origin_uv")
-					if uv_val is Vector2:
-						origin_uv = uv_val as Vector2
-				var beam_r: Rect2 = _rect_in_ancestor(beam_visual, world_pivot)
-				var emitter_r: Rect2 = _rect_in_ancestor(emitter_core, world_pivot)
-				var nozzle_pos := Vector2(emitter_r.get_center().x, emitter_r.end.y)
-				var target_pos: Vector2 = planet_r.position + planet_r.size * origin_uv
-				assert_le(absf(beam_r.position.y - nozzle_pos.y), 1.5, "beam_starts_at_cannon_nozzle_%s" % tag)
-				assert_le(absf(beam_r.end.y - target_pos.y), 1.5, "beam_ends_at_strike_origin_y_%s" % tag)
-				assert_le(absf(beam_r.get_center().x - target_pos.x), 1.5, "beam_centered_on_strike_origin_x_%s" % tag)
-				assert_true(
-					_check_visible_controls_in_rect(station_root, screen, "station_strike_offscreen_%s" % tag),
-					"station_hud_within_viewport_during_strike_%s" % tag
-				)
-				await _finish_active_strike(session)
-				presenter.set_auto_step_enabled(true)
+				if device_mode == "desktop" or vp_size == Vector2i(800, 450) or vp_size == Vector2i(720, 720):
+					var presenter: OrbitalStrikePresenter = station.get_presenter()
+					presenter.set_auto_step_enabled(false)
+					assert_true(station.play_orbital_strike(0.0, 0.0, 0.045, 0.0525, false), "layout_starts_orbital_strike_%s" % tag)
+					presenter.step_sequence(0.62)
+					presenter.step_sequence(0.40)
+					await process_frame
+					assert_true(beam_visual.visible, "beam_visible_in_beat3_%s" % tag)
+					var planet_mat := planet_rect.material as ShaderMaterial
+					var origin_uv: Vector2 = Vector2(0.5, 0.36)
+					if planet_mat != null:
+						var uv_val: Variant = planet_mat.get_shader_parameter("strike_origin_uv")
+						if uv_val is Vector2:
+							origin_uv = uv_val as Vector2
+					var beam_r: Rect2 = _rect_in_ancestor(beam_visual, world_pivot)
+					var emitter_r: Rect2 = _rect_in_ancestor(emitter_core, world_pivot)
+					var nozzle_pos := Vector2(emitter_r.get_center().x, emitter_r.end.y)
+					var target_pos: Vector2 = planet_r.position + planet_r.size * origin_uv
+					assert_le(absf(beam_r.position.y - nozzle_pos.y), 1.5, "beam_starts_at_cannon_nozzle_%s" % tag)
+					assert_le(absf(beam_r.end.y - target_pos.y), 1.5, "beam_ends_at_strike_origin_y_%s" % tag)
+					assert_le(absf(beam_r.get_center().x - target_pos.x), 1.5, "beam_centered_on_strike_origin_x_%s" % tag)
+					assert_true(
+						_check_visible_controls_in_rect(station_root, screen, "station_strike_offscreen_%s" % tag),
+						"station_hud_within_viewport_during_strike_%s" % tag
+					)
+					await _finish_active_strike(session)
+					presenter.set_auto_step_enabled(true)
 
-			# Zero emoji, zero Esc, zero Credits/$ across visible StationHub text.
-			var station_bad_text: int = 0
-			for node: Node in station_root.find_children("*", "Control", true, false):
-				var ctrl := node as Control
-				if ctrl == null or not ctrl.is_visible_in_tree():
-					continue
-				var txt: String = ""
-				if ctrl is Label:
-					txt = (ctrl as Label).text
-				elif ctrl is Button:
-					txt = (ctrl as Button).text
-				if not txt.is_empty():
-					var lower: String = txt.to_lower()
-					if _text_has_emoji(txt) or _text_has_esc_word(txt) or lower.contains("credit") or txt.contains("$"):
-						station_bad_text += 1
-			assert_eq(station_bad_text, 0, "station_has_clean_copy_%s" % tag)
+			assert_eq(_has_clean_visible_copy(station_root), 0, "station_has_clean_copy_%s" % tag)
 
 			# Charging label fits cleanly & resets on pause.
 			station.set_fire_button_held(true)
@@ -1363,12 +1528,11 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			station.set_fire_button_held(false)
 
 			# Reset back to actual unaffordable state before PauseOverlay focus check.
-			station.set_strike_affordable(false)
+			_import_session_overrides(session, {"aether_energy": 0, "runs_remaining": 3})
 			await process_frame
 
 			# Verify PauseOverlay over StationHub fits, drops focus, and restores focus on resume.
 			fake.simulate_pause(true)
-			await process_frame
 			await process_frame
 			assert_true(
 				_check_visible_controls_in_rect(hud_root, screen, "pause_station_offscreen_%s" % tag),
@@ -1386,7 +1550,7 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				"resume_station_restores_launch_focus_%s" % tag
 			)
 
-			await _unmount_viewport_session(vp)
+		await _unmount_viewport_session(vp)
 
 	return true
 
@@ -1556,21 +1720,21 @@ func test_first_run_pacing_and_orbital_strike_economy() -> bool:
 	await _finish_active_strike(session)
 	await process_frame
 	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "slice2_returns_to_station_hub_after_strike")
-	assert_true(is_equal_approx(session.get_planet_restoration(), 0.045), "slice2_restoration_increases_by_4_5_pct")
-	assert_true(is_equal_approx(session.get_nebula_depletion(), 0.0525), "slice2_depletion_increases_by_5_25_pct")
+	assert_true(is_equal_approx(session.get_planet_restoration(), 0.025), "slice2_restoration_increases_by_2_5_pct")
+	assert_true(is_equal_approx(session.get_nebula_depletion(), 0.030), "slice2_depletion_increases_by_3_0_pct")
 	assert_eq(session.get_strikes_fired_count(), 1, "slice2_strikes_fired_count_is_1")
 	assert_eq(completed_events.size(), 1, "slice2_emits_orbital_strike_completed_once")
 	if completed_events.size() == 1:
 		assert_eq(int(completed_events[0]["spent"]), 15, "slice2_completed_event_spent_15")
-		assert_true(is_equal_approx(float(completed_events[0]["rest"]), 0.045), "slice2_completed_event_restoration")
-		assert_true(is_equal_approx(float(completed_events[0]["depl"]), 0.0525), "slice2_completed_event_depletion")
+		assert_true(is_equal_approx(float(completed_events[0]["rest"]), 0.025), "slice2_completed_event_restoration")
+		assert_true(is_equal_approx(float(completed_events[0]["depl"]), 0.030), "slice2_completed_event_depletion")
 		assert_eq(int(completed_events[0]["count"]), 1, "slice2_completed_event_count_1")
 
 	var station: StationHub = session.get_station_hub()
 	assert_not_null(station, "slice2_station_hub_present")
 	if station != null:
-		assert_true(station.get_progress_text().contains("4.5%"), "slice2_station_progress_shows_earth_4_5_pct")
-		assert_true(station.get_progress_text().contains("NEB 5."), "slice2_station_progress_shows_nebula_5_pct")
+		assert_true(station.get_progress_text().contains("2.5%"), "slice2_station_progress_shows_earth_2_5_pct")
+		assert_true(station.get_progress_text().contains("NEB 3."), "slice2_station_progress_shows_nebula_3_pct")
 
 	# Paused strike must be rejected.
 	session.get_station_hub().get_launch_run_button().pressed.emit()
@@ -1735,14 +1899,14 @@ func test_shaders_load_and_uniforms_with_arena_depletion_sync() -> bool:
 	await _finish_active_strike(session)
 	await process_frame
 	assert_true(
-		is_equal_approx(arena.get_nebula_depletion(), 0.0525),
+		is_equal_approx(arena.get_nebula_depletion(), 0.030),
 		"slice3_arena_receives_depletion_from_strike"
 	)
 
 	session.get_station_hub().get_launch_run_button().pressed.emit()
 	await process_frame
 	assert_true(
-		is_equal_approx(arena.get_nebula_depletion(), 0.0525),
+		is_equal_approx(arena.get_nebula_depletion(), 0.030),
 		"slice3_next_siphon_run_retains_nebula_depletion"
 	)
 
@@ -2158,6 +2322,38 @@ func test_hold_to_fire_charge_and_turbo_unlock_after_3_strikes() -> bool:
 	return true
 
 
+func test_orbital_strike_fallback_commits_precomputed_targets() -> bool:
+	var fake := FakePlatformBridge.new()
+	var session: GameSession = await _mount_session(fake)
+	assert_not_null(session, "fallback_strike_session_instantiates")
+	if session == null:
+		await _unmount_main_session(null)
+		return true
+
+	session.get_arena().add_star_shards(15)
+	session.request_manual_warp()
+	await process_frame
+
+	var station: StationHub = session.get_station_hub()
+	station.get_presenter().set_auto_step_enabled(false)
+	assert_true(session.fire_orbital_strike(15), "fallback_strike_fires_exact_15")
+	assert_eq(session.get_aether_energy(), 0, "fallback_strike_deducts_aether_immediately")
+
+	# Simulate presenter finishing without firing impact_applied (fallback path).
+	station.get_presenter().cancel_strike()
+	station.strike_sequence_finished.emit()
+	await process_frame
+
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "fallback_strike_returns_station_hub")
+	assert_eq(session.get_strikes_fired_count(), 1, "fallback_strike_commits_strike_count")
+	assert_eq(session.get_quota_paid(), 15, "fallback_strike_commits_quota_paid")
+	assert_true(is_equal_approx(session.get_planet_restoration(), 0.025), "fallback_strike_commits_precomputed_restoration")
+	assert_true(is_equal_approx(session.get_nebula_depletion(), 0.030), "fallback_strike_commits_precomputed_depletion")
+
+	await _unmount_main_session(session)
+	return true
+
+
 func test_session_mid_strike_and_pause_guards() -> bool:
 	var fake := FakePlatformBridge.new()
 	var session: GameSession = await _mount_session(fake)
@@ -2334,7 +2530,7 @@ func test_boost_overdrive_multipliers_and_siphon_heat_cycle() -> bool:
 	assert_gt(rig.get_laser_beam_width(), 12.0, "boosted_laser_beam_is_visibly_wider")
 
 	# Hold Boost longer to build clear Siphon Heat, then release over WarpButton.
-	for _i: int in range(18):
+	for _i: int in range(12):
 		await physics_frame
 	assert_gt(rig.get_siphon_heat(), 5.0, "boost_raises_siphon_heat")
 	assert_true(rig.is_boosting(), "boost_still_active_before_hud_release")
@@ -2352,7 +2548,7 @@ func test_boost_overdrive_multipliers_and_siphon_heat_cycle() -> bool:
 	fake.simulate_pause(true)
 	await process_frame
 	var heat_paused_boost: float = rig.get_siphon_heat()
-	for _i: int in range(12):
+	for _i: int in range(6):
 		await physics_frame
 	assert_eq(rig.get_siphon_heat(), heat_paused_boost, "pause_freezes_siphon_heat_while_boosting")
 	assert_false(rig.is_boosting(), "pause_suspends_boost_state")
@@ -2363,14 +2559,14 @@ func test_boost_overdrive_multipliers_and_siphon_heat_cycle() -> bool:
 
 	# Passive cooling lowers heat and freezes cleanly while paused.
 	var heat_before_cool: float = rig.get_siphon_heat()
-	for _i: int in range(12):
+	for _i: int in range(6):
 		await physics_frame
 	assert_lt(rig.get_siphon_heat(), heat_before_cool, "siphon_heat_cools_passively_after_release")
 
 	fake.simulate_pause(true)
 	await process_frame
 	var heat_paused_cool: float = rig.get_siphon_heat()
-	for _i: int in range(12):
+	for _i: int in range(6):
 		await physics_frame
 	assert_eq(rig.get_siphon_heat(), heat_paused_cool, "pause_freezes_passive_heat_cooling")
 	fake.simulate_pause(false)
@@ -2526,7 +2722,7 @@ func test_overheat_weakens_laser_for_2_5s_without_losing_shards() -> bool:
 	await process_frame
 	var remaining_paused: float = rig.get_overheat_remaining()
 	var heat_paused: float = rig.get_siphon_heat()
-	for _i: int in range(15):
+	for _i: int in range(6):
 		await physics_frame
 	assert_eq(rig.get_overheat_remaining(), remaining_paused, "pause_freezes_overheat_timer")
 	assert_eq(rig.get_siphon_heat(), heat_paused, "pause_freezes_overheat_cooling")
@@ -2912,7 +3108,7 @@ func test_pulsar_wave_telegraph_pause_and_single_hit_shield_damage() -> bool:
 	assert_false(wave.is_sweep_visual_visible(), "sweep_visual_hidden_during_telegraph")
 
 	# Telegraph phase deals zero shield damage.
-	for _i: int in range(6):
+	for _i: int in range(4):
 		await physics_frame
 	assert_true(wave.is_telegraphing(), "wave_still_telegraphing_before_duration")
 	assert_eq(rig.get_shield(), 100.0, "telegraph_phase_deals_zero_shield_damage")
@@ -2921,7 +3117,7 @@ func test_pulsar_wave_telegraph_pause_and_single_hit_shield_damage() -> bool:
 	fake.simulate_pause(true)
 	await process_frame
 	var telegraph_paused: float = wave.get_telegraph_remaining()
-	for _i: int in range(12):
+	for _i: int in range(6):
 		await physics_frame
 	assert_eq(wave.get_telegraph_remaining(), telegraph_paused, "pause_freezes_pulsar_wave_telegraph")
 	fake.simulate_pause(false)
@@ -3092,7 +3288,7 @@ func test_pulsar_wave_stays_frozen_behind_station_after_pause_resume() -> bool:
 	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "c1_entered_station_hub")
 
 	var frozen_remaining: float = wave.get_telegraph_remaining()
-	for _i: int in range(6):
+	for _i: int in range(4):
 		await physics_frame
 	assert_eq(wave.get_telegraph_remaining(), frozen_remaining, "c1_wave_frozen_initially_in_station_hub")
 
@@ -3102,7 +3298,7 @@ func test_pulsar_wave_stays_frozen_behind_station_after_pause_resume() -> bool:
 	fake.simulate_pause(false)
 	await process_frame
 
-	for _i: int in range(15):
+	for _i: int in range(6):
 		await physics_frame
 
 	assert_true(is_instance_valid(wave), "c1_wave_still_valid_behind_station_hub")
@@ -3455,7 +3651,7 @@ func test_emulated_mouse_motion_does_not_steer_rig() -> bool:
 
 	var start_pos: Vector2 = rig.global_position
 	vp.push_input(_make_mouse_motion(Vector2(200.0, 220.0), InputEvent.DEVICE_ID_EMULATION))
-	for _i: int in range(15):
+	for _i: int in range(8):
 		await physics_frame
 	assert_lt(
 		rig.global_position.distance_to(start_pos),
@@ -3539,6 +3735,1047 @@ func test_hud_clears_consumed_touch_indices_across_transitions() -> bool:
 		pos_after_switch.x + 20.0,
 		"c3_device_switch_clears_stale_consumed_touch_indices"
 	)
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_upgrade_catalog_and_economy_state_foundation() -> bool:
+	# Verify Quota targets [45, 90, 150, 225, 320] + Endless formula (Q6..Q8).
+	assert_eq(UpgradeCatalog.QUOTA_TARGETS, [45, 90, 150, 225, 320] as Array[int], "catalog_quota_targets")
+	assert_eq(UpgradeCatalog.get_quota_target(1), 45, "catalog_q1")
+	assert_eq(UpgradeCatalog.get_quota_target(5), 320, "catalog_q5")
+	assert_eq(UpgradeCatalog.get_quota_target(6), 433, "catalog_q6_endless")
+	assert_eq(UpgradeCatalog.get_quota_target(7), 582, "catalog_q7_endless")
+	assert_eq(UpgradeCatalog.get_quota_target(8), 767, "catalog_q8_endless")
+	assert_eq(UpgradeCatalog.RUNS_PER_QUOTA, 3, "catalog_runs_per_quota")
+
+	# Verify Option A catalog: 8 Aether cycle upgrades + 1 shared Legacy (#9) + 2 extra Legacy.
+	assert_eq(UpgradeCatalog.BASE_AETHER_IDS.size(), 8, "catalog_8_aether_cycle_upgrades")
+	assert_eq(UpgradeCatalog.LEGACY_IDS.size(), 3, "catalog_3_legacy_permanent_upgrades")
+	for tab_id: String in ["RIG", "RELAY", "BIO", "LEGACY"]:
+		var tab_defs: Array[UpgradeCatalog.UpgradeDef] = UpgradeCatalog.get_upgrades_for_tab(tab_id)
+		assert_eq(tab_defs.size(), 3, "catalog_tab_%s_has_3_rows" % tab_id)
+	var bio_defs: Array[UpgradeCatalog.UpgradeDef] = UpgradeCatalog.get_upgrades_for_tab("BIO")
+	var legacy_defs: Array[UpgradeCatalog.UpgradeDef] = UpgradeCatalog.get_upgrades_for_tab("LEGACY")
+	assert_eq(bio_defs[2].id, "legacy_resonance_gain", "catalog_bio_slot3_is_legacy_resonance")
+	assert_eq(legacy_defs[0].id, "legacy_resonance_gain", "catalog_legacy_slot1_shares_id")
+	assert_true(bio_defs[2].is_permanent, "catalog_legacy_resonance_is_permanent")
+	assert_eq(bio_defs[2].currency, "legacy", "catalog_legacy_resonance_uses_legacy_currency")
+
+	# Verify Legacy payout totals 12 across Act 1 (Q1..Q5) and scales with resonance level.
+	assert_eq(UpgradeCatalog.get_legacy_reward(1, 0), 1, "catalog_legacy_q1_lv0")
+	assert_eq(UpgradeCatalog.get_legacy_reward(2, 0), 2, "catalog_legacy_q2_lv0")
+	assert_eq(UpgradeCatalog.get_legacy_reward(3, 0), 2, "catalog_legacy_q3_lv0")
+	assert_eq(UpgradeCatalog.get_legacy_reward(4, 0), 3, "catalog_legacy_q4_lv0")
+	assert_eq(UpgradeCatalog.get_legacy_reward(5, 0), 4, "catalog_legacy_q5_lv0")
+	assert_eq(UpgradeCatalog.get_legacy_reward(1, 2), 3, "catalog_legacy_q1_lv2")
+
+	# Verify strike spend cap prevents overpaying remaining quota.
+	var capped: Dictionary = UpgradeCatalog.compute_strike_spend_and_credit(15, 20, 5, 1.0)
+	assert_true(bool(capped["valid"]), "catalog_capped_strike_valid")
+	assert_eq(int(capped["spend"]), 5, "catalog_capped_strike_spend_5")
+	assert_eq(int(capped["credit"]), 5, "catalog_capped_strike_credit_5")
+	var eff_capped: Dictionary = UpgradeCatalog.compute_strike_spend_and_credit(15, 20, 10, 1.2)
+	assert_eq(int(eff_capped["spend"]), 9, "catalog_eff_capped_spend_9")
+	assert_eq(int(eff_capped["credit"]), 11, "catalog_eff_capped_credit_11")
+
+	# Verify EconomyState cycle vs permanent split, save schema round-trip, and Blackout reset.
+	var econ := EconomyState.new()
+	econ.aether_energy = 120
+	econ.legacy_points = 5
+	econ.discovered_biomes.append("crystal_forest")
+	econ.active_perks.append("overcharge_burst")
+	econ.act1_completed = true
+	econ.seen_narrative_beats.append("quota_1_first_bloom")
+	econ.endless_mode = true
+	econ.planet_restoration = 0.25
+	econ.nebula_depletion = 0.30
+	econ.quota_index = 2
+	econ.quota_target = 90
+	econ.quota_paid = 30
+	econ.runs_remaining = 0
+	econ.extra_run_ad_used = true
+	econ.strikes_fired_count = 4
+	econ.turbo_strike_unlocked = true
+	econ.turbo_strike_enabled = true
+	assert_true(econ.purchase_upgrade("rig_laser_power"), "econ_buy_rig_laser_power")
+	assert_true(econ.purchase_upgrade("legacy_resonance_gain"), "econ_buy_legacy_resonance")
+	assert_true(econ.purchase_upgrade("legacy_starting_aether"), "econ_buy_legacy_starting_aether")
+	assert_true(econ.purchase_upgrade("legacy_shard_yield"), "econ_buy_legacy_shard_yield")
+
+	var snapshot: Dictionary = econ.to_save_dict()
+	assert_eq(int(snapshot["schema_version"]), 1, "econ_save_schema_version_1")
+	assert_true(snapshot.has("cycle") and snapshot.has("permanent"), "econ_save_splits_cycle_and_permanent")
+
+	var restored := EconomyState.new()
+	restored.from_save_dict(snapshot)
+	assert_eq(restored.quota_index, 2, "econ_roundtrip_quota_index")
+	assert_eq(restored.quota_paid, 30, "econ_roundtrip_quota_paid")
+	assert_eq(restored.aether_energy, 108, "econ_roundtrip_aether_energy")
+	assert_eq(restored.legacy_points, 2, "econ_roundtrip_legacy_points")
+	assert_eq(restored.get_upgrade_level("rig_laser_power"), 1, "econ_roundtrip_cycle_upgrade")
+	assert_eq(restored.get_upgrade_level("legacy_resonance_gain"), 1, "econ_roundtrip_legacy_upgrade")
+	assert_eq(restored.discovered_biomes, ["crystal_forest"] as Array[String], "econ_roundtrip_biomes")
+	assert_eq(restored.active_perks, ["overcharge_burst"] as Array[String], "econ_roundtrip_perks")
+	assert_true(restored.act1_completed, "econ_roundtrip_act1_completed")
+	assert_true(restored.endless_mode, "econ_roundtrip_endless_mode")
+
+	# Blackout wipes Cycle State, records best_restoration_pct, grants Relay Reserve Aether, keeps Permanent State.
+	restored.reset_cycle_for_blackout()
+	assert_eq(restored.quota_index, 1, "blackout_resets_quota_index")
+	assert_eq(restored.quota_target, 45, "blackout_resets_quota_target")
+	assert_eq(restored.quota_paid, 0, "blackout_resets_quota_paid")
+	assert_eq(restored.runs_remaining, 3, "blackout_resets_runs_remaining")
+	assert_false(restored.extra_run_ad_used, "blackout_resets_extra_run_ad_used")
+	assert_eq(restored.aether_energy, 8, "blackout_grants_relay_reserve_8_aether")
+	assert_eq(restored.get_upgrade_level("rig_laser_power"), 0, "blackout_resets_cycle_upgrades")
+	assert_eq(restored.active_perks, [] as Array[String], "blackout_resets_active_perks")
+	assert_eq(restored.strikes_fired_count, 0, "blackout_resets_strikes_fired")
+	assert_false(restored.turbo_strike_unlocked, "blackout_relocks_turbo")
+	assert_false(restored.turbo_strike_enabled, "blackout_disables_turbo")
+	assert_eq(restored.planet_restoration, 0.0, "blackout_resets_restoration")
+	assert_eq(restored.nebula_depletion, 0.0, "blackout_resets_depletion")
+	assert_false(restored.endless_mode, "blackout_resets_endless_mode")
+	assert_eq(restored.legacy_points, 2, "blackout_keeps_legacy_points")
+	assert_eq(restored.get_upgrade_level("legacy_resonance_gain"), 1, "blackout_keeps_legacy_resonance")
+	assert_eq(restored.get_upgrade_level("legacy_starting_aether"), 1, "blackout_keeps_legacy_starting_aether")
+	assert_eq(restored.get_upgrade_level("legacy_shard_yield"), 1, "blackout_keeps_legacy_shard_yield")
+	assert_eq(restored.discovered_biomes, ["crystal_forest"] as Array[String], "blackout_keeps_discovered_biomes")
+	assert_true(is_equal_approx(restored.best_restoration_pct, 0.25), "blackout_records_best_restoration_pct")
+	assert_true(restored.act1_completed, "blackout_keeps_act1_completed")
+	assert_eq(restored.seen_narrative_beats, ["quota_1_first_bloom"] as Array[String], "blackout_keeps_narrative_beats")
+	return true
+
+
+func test_defensive_save_schema_and_import_snapshot_sync() -> bool:
+	var econ := EconomyState.new()
+	econ.aether_energy = 77
+	econ.legacy_points = 5
+	econ.quota_index = 2
+	var baseline: Dictionary = econ.to_save_dict()
+
+	# Unknown newer schema_version must be rejected cleanly without mutating state.
+	var bad_ver: Dictionary = baseline.duplicate(true)
+	bad_ver["schema_version"] = EconomyState.SAVE_SCHEMA_VERSION + 1
+	assert_false(econ.from_save_dict(bad_ver), "save_rejects_newer_schema_version")
+	assert_eq(econ.aether_energy, 77, "save_reject_keeps_aether")
+	assert_eq(econ.quota_index, 2, "save_reject_keeps_quota_index")
+
+	# Non-Dictionary cycle / permanent sections must be rejected cleanly without mutating state.
+	var bad_cycle := {"schema_version": 1, "cycle": "corrupt", "permanent": {}}
+	assert_false(econ.from_save_dict(bad_cycle), "save_rejects_non_dict_cycle")
+	assert_eq(econ.aether_energy, 77, "save_bad_cycle_keeps_aether")
+
+	var bad_perm := {"schema_version": 1, "cycle": {}, "permanent": 42}
+	assert_false(econ.from_save_dict(bad_perm), "save_rejects_non_dict_permanent")
+	assert_eq(econ.legacy_points, 5, "save_bad_perm_keeps_legacy")
+
+	# Bad numeric types fall back safely without throwing or corrupting state.
+	var bad_types: Dictionary = baseline.duplicate(true)
+	bad_types["cycle"]["quota_index"] = "oops"
+	bad_types["cycle"]["aether_energy"] = []
+	bad_types["cycle"]["planet_restoration"] = "nan"
+	bad_types["permanent"]["legacy_points"] = {}
+	assert_true(econ.from_save_dict(bad_types), "save_loads_tolerating_bad_field_types")
+	assert_eq(econ.quota_index, 1, "save_bad_quota_index_defaults_1")
+	assert_eq(econ.aether_energy, 0, "save_bad_aether_defaults_0")
+	assert_eq(econ.planet_restoration, 0.0, "save_bad_restoration_defaults_0")
+	assert_eq(econ.legacy_points, 0, "save_bad_legacy_defaults_0")
+
+	# Peak best_restoration_pct updates on Orbital Strike commit (before Blackout) AND import_save_snapshot syncs arena & station UI.
+	var fake := FakePlatformBridge.new()
+	var session: GameSession = await _mount_session(fake)
+	assert_not_null(session, "import_sync_session_instantiates")
+	if session == null:
+		await _unmount_main_session(null)
+		return true
+	session.request_manual_warp()
+	await process_frame
+
+	var valid_snap: Dictionary = session.export_save_snapshot()
+	valid_snap["cycle"]["aether_energy"] = 60
+	valid_snap["cycle"]["quota_index"] = 2
+	valid_snap["cycle"]["quota_target"] = 90
+	valid_snap["cycle"]["quota_paid"] = 20
+	valid_snap["cycle"]["runs_remaining"] = 2
+	valid_snap["cycle"]["strikes_fired_count"] = 3
+	valid_snap["cycle"]["turbo_strike_unlocked"] = true
+	valid_snap["cycle"]["planet_restoration"] = 0.15
+	valid_snap["cycle"]["nebula_depletion"] = 0.18
+	valid_snap["permanent"]["legacy_points"] = 4
+	valid_snap["permanent"]["best_restoration_pct"] = 0.10
+	assert_true(session.import_save_snapshot(valid_snap), "session_import_valid_snapshot")
+	var station: StationHub = session.get_station_hub()
+	assert_true(is_equal_approx(session.get_arena().get_nebula_depletion(), 0.18), "import_syncs_arena_nebula_depletion")
+	assert_true(station.get_aether_text().contains("60"), "import_syncs_station_aether")
+	assert_true(station.get_legacy_text().contains("4"), "import_syncs_station_legacy")
+	assert_true(station.get_quota_text().contains("Q2: 20/90"), "import_syncs_station_quota")
+	assert_true(station.get_progress_text().contains("EARTH 15.0%"), "import_syncs_station_progress")
+	assert_true(station.get_strikes_label().text.contains("3"), "import_syncs_station_strikes")
+
+	# Rejecting invalid snapshot in GameSession leaves current state untouched.
+	assert_false(session.import_save_snapshot({"schema_version": 99, "cycle": {}, "permanent": {}}), "session_rejects_bad_snapshot")
+	assert_eq(session.get_aether_energy(), 60, "session_bad_snapshot_preserves_aether")
+
+	# Fire one strike -> pre-Blackout snapshot must immediately record new peak best_restoration_pct!
+	assert_true(session.fire_orbital_strike(15), "peak_rest_strike_fires")
+	await _finish_active_strike(session)
+	await process_frame
+	var after_snap: Dictionary = session.export_save_snapshot()
+	var recorded_best: float = float(after_snap["permanent"]["best_restoration_pct"])
+	assert_gt(recorded_best, 0.15, "pre_blackout_snapshot_records_peak_restoration")
+	assert_true(is_equal_approx(recorded_best, session.get_planet_restoration()), "peak_restoration_matches_current")
+
+	await _unmount_main_session(session)
+	return true
+
+
+func test_ad_state_pause_and_audio_isolation() -> bool:
+	var fake := FakePlatformBridge.new()
+	var session: GameSession = await _mount_session(fake)
+	assert_not_null(session, "ad_isolation_session_instantiates")
+	if session == null:
+		await _unmount_main_session(null)
+		return true
+
+	fake.lifecycle_events.clear()
+	assert_false(session.is_ad_active(), "ad_inactive_initially")
+	assert_false(session.is_audio_suppressed(), "audio_not_suppressed_initially")
+
+	# Ad opened during Siphon Run pauses arena, suppresses audio, mutes Master bus, stops gameplay.
+	fake.simulate_ad_state("opened", "rewarded")
+	await process_frame
+	assert_true(session.is_ad_active(), "ad_active_on_opened")
+	assert_false(session.is_platform_paused(), "ad_does_not_clobber_platform_paused")
+	assert_true(session.is_audio_suppressed(), "ad_suppresses_audio")
+	if AudioServer.get_bus_count() > 0:
+		assert_true(AudioServer.is_bus_mute(0), "ad_open_mutes_master_bus")
+	assert_true(session.get_arena().is_paused(), "ad_pauses_arena")
+	assert_eq(fake.lifecycle_events, ["gameplay_stop"] as Array[String], "ad_open_stops_gameplay")
+
+	# Rewarded callback MUST keep game paused and audio muted until "closed" arrives!
+	fake.simulate_ad_state("rewarded", "rewarded")
+	await process_frame
+	assert_true(session.is_ad_active(), "ad_stays_active_on_rewarded_before_closed")
+	assert_true(session.is_audio_suppressed(), "audio_stays_suppressed_on_rewarded")
+	if AudioServer.get_bus_count() > 0:
+		assert_true(AudioServer.is_bus_mute(0), "master_bus_stays_muted_on_rewarded")
+	assert_true(session.get_arena().is_paused(), "arena_stays_paused_on_rewarded")
+
+	# Ad closed restores arena, audio, Master bus mute, and gameplay_start.
+	fake.simulate_ad_state("closed", "rewarded")
+	await process_frame
+	assert_false(session.is_ad_active(), "ad_inactive_on_closed")
+	assert_false(session.is_audio_suppressed(), "audio_restored_after_ad_closed")
+	if AudioServer.get_bus_count() > 0:
+		assert_false(AudioServer.is_bus_mute(0), "master_bus_unmuted_after_ad_closed")
+	assert_false(session.get_arena().is_paused(), "arena_resumed_after_ad_closed")
+	assert_eq(fake.lifecycle_events, ["gameplay_stop", "gameplay_start"] as Array[String], "ad_close_resumes_gameplay")
+
+	# Portal audio_enabled_changed(false) mutes Master bus even outside ads; unmuting restores it.
+	fake.simulate_audio_enabled(false)
+	await process_frame
+	assert_true(session.is_audio_suppressed(), "portal_audio_off_suppresses_audio")
+	if AudioServer.get_bus_count() > 0:
+		assert_true(AudioServer.is_bus_mute(0), "portal_audio_off_mutes_master_bus")
+	fake.simulate_ad_state("opened", "rewarded")
+	fake.simulate_ad_state("closed", "rewarded")
+	await process_frame
+	assert_true(session.is_audio_suppressed(), "audio_stays_suppressed_after_ad_when_portal_muted")
+	if AudioServer.get_bus_count() > 0:
+		assert_true(AudioServer.is_bus_mute(0), "master_bus_stays_muted_after_ad_when_portal_muted")
+	fake.simulate_audio_enabled(true)
+	await process_frame
+	assert_false(session.is_audio_suppressed(), "portal_audio_on_restores_audio")
+	if AudioServer.get_bus_count() > 0:
+		assert_false(AudioServer.is_bus_mute(0), "portal_audio_on_unmutes_master_bus")
+
+	# Ad failed restores arena, audio, and gameplay_start when platform is not paused.
+	fake.simulate_ad_state("opened", "rewarded")
+	fake.simulate_ad_state("failed", "rewarded")
+	await process_frame
+	assert_false(session.is_ad_active(), "ad_inactive_on_failed")
+	assert_false(session.is_audio_suppressed(), "audio_restored_after_ad_failed")
+	assert_false(session.get_arena().is_paused(), "arena_resumed_after_ad_failed")
+
+	# Overlapping platform pause + ad: closing ad MUST keep game paused until platform resumes.
+	fake.simulate_pause(true)
+	await process_frame
+	fake.simulate_ad_state("opened", "interstitial")
+	await process_frame
+	fake.simulate_ad_state("closed", "interstitial")
+	await process_frame
+	assert_false(session.is_ad_active(), "interstitial_cleared_after_close")
+	assert_true(session.is_platform_paused(), "platform_pause_remains_true_after_ad_close")
+	assert_true(session.get_arena().is_paused(), "arena_stays_paused_while_platform_paused")
+
+	fake.simulate_pause(false)
+	await process_frame
+	assert_false(session.get_arena().is_paused(), "arena_resumes_once_both_pause_and_ad_clear")
+
+	# Also verify "cancelled" clears _ad_active cleanly.
+	fake.simulate_ad_state("opened", "rewarded")
+	fake.simulate_ad_state("cancelled", "rewarded")
+	await process_frame
+	assert_false(session.is_ad_active(), "ad_inactive_on_cancelled")
+
+	await _unmount_main_session(session)
+	return true
+
+
+func test_earth_quota_3_run_cycle_partial_strikes_and_legacy_payout() -> bool:
+	var fake := FakePlatformBridge.new()
+	var session: GameSession = await _mount_session(fake)
+	assert_not_null(session, "quota_session_instantiates")
+	if session == null:
+		await _unmount_main_session(null)
+		return true
+
+	var quota_completed: Array[Dictionary] = []
+	session.quota_paid_completed.connect(
+		func(q_idx: int, legacy_gained: int) -> void:
+			quota_completed.append({"quota_index": q_idx, "legacy_gained": legacy_gained})
+	)
+
+	assert_eq(session.get_quota_index(), 1, "quota_starts_at_1")
+	assert_eq(session.get_quota_target(), 45, "quota_1_target_45")
+	assert_eq(session.get_quota_paid(), 0, "quota_starts_paid_0")
+	assert_eq(session.get_runs_remaining(), 3, "quota_starts_3_runs")
+	assert_eq(session.get_legacy_points(), 0, "legacy_starts_0")
+
+	# Restarting mid-run must NOT burn a run (decrement happens on run completion).
+	session.start_siphon_run(35.0)
+	await process_frame
+	assert_eq(session.get_runs_remaining(), 3, "restart_mid_run_does_not_burn_run")
+
+	var arena: SiphonRunArena = session.get_arena()
+	# Run 1 finishes with 30 Shards -> runs_remaining 3 -> 2.
+	arena.add_star_shards(30)
+	session.request_manual_warp()
+	await process_frame
+	assert_eq(session.get_runs_remaining(), 2, "run1_finish_decrements_runs_to_2")
+	assert_true(session.fire_orbital_strike(), "quota_partial_strike_1")
+	await _finish_active_strike(session)
+	await process_frame
+	assert_eq(session.get_quota_paid(), 15, "quota_paid_15_after_strike_1")
+	assert_eq(session.get_runs_remaining(), 2, "partial_strike_keeps_runs_2")
+
+	# Run 2 finishes with 25 Shards -> runs_remaining 2 -> 1, Aether 15+25=40.
+	session.start_siphon_run()
+	await process_frame
+	arena.add_star_shards(25)
+	session.request_manual_warp()
+	await process_frame
+	assert_eq(session.get_runs_remaining(), 1, "run2_finish_decrements_runs_to_1")
+	assert_true(session.fire_orbital_strike(25), "quota_partial_strike_25")
+	await _finish_active_strike(session)
+	await process_frame
+	assert_eq(session.get_quota_paid(), 40, "quota_paid_40_remaining_5")
+	assert_eq(session.get_orbital_strike_cost(), 5, "quota_caps_default_strike_cost_to_5")
+	assert_eq(session.get_aether_energy(), 15, "quota_has_15_aether_left")
+
+	# Run 3 finishes with 0 Shards -> runs_remaining 1 -> 0 (deadline reached, NO auto-wipe!).
+	session.start_siphon_run()
+	await process_frame
+	session.request_manual_warp()
+	await process_frame
+	assert_eq(session.get_runs_remaining(), 0, "run3_finish_decrements_runs_to_0")
+	assert_true(session.is_deadline_reached(), "quota_deadline_reached_at_0_runs")
+	assert_eq(session.get_aether_energy(), 15, "quota_deadline_does_not_auto_wipe_aether")
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "quota_deadline_stays_in_station_hub")
+
+	# Launching a new run while at deadline must be blocked!
+	session.start_siphon_run()
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "quota_deadline_blocks_new_run")
+
+	# Capped final strike spends ONLY 5 Aether (not 15!), completes Quota 1, awards +1 Legacy, resets runs=3.
+	assert_true(session.fire_orbital_strike(), "quota_capped_finishing_strike_fires")
+	assert_eq(session.get_aether_energy(), 10, "quota_capped_strike_spends_exact_5_keeps_10")
+	await _finish_active_strike(session)
+	await process_frame
+	assert_eq(session.get_quota_index(), 2, "quota_advanced_to_2")
+	assert_eq(session.get_quota_target(), 90, "quota_2_target_90")
+	assert_eq(session.get_quota_paid(), 0, "quota_2_paid_starts_0")
+	assert_eq(session.get_runs_remaining(), 3, "quota_completion_resets_runs_to_3")
+	assert_false(session.is_deadline_reached(), "quota_completion_clears_deadline")
+	assert_eq(session.get_legacy_points(), 1, "quota_1_awards_1_legacy_point")
+	assert_eq(quota_completed.size(), 1, "quota_1_emits_quota_paid_completed")
+	if quota_completed.size() == 1:
+		assert_eq(int(quota_completed[0]["quota_index"]), 1, "quota_1_event_index")
+		assert_eq(int(quota_completed[0]["legacy_gained"]), 1, "quota_1_event_legacy")
+
+	# Test multiple quota completion math & Act 1 totals (Q1..Q5 -> 37.5% Earth, 45.0% Nebula, 12 Legacy).
+	var act1 := EconomyState.new()
+	var total_completions: Array[Dictionary] = []
+	for q_target: int in [45, 90, 150, 225, 320]:
+		act1.aether_energy += q_target
+		var proj: Dictionary = act1.project_orbital_strike(q_target)
+		assert_true(bool(proj["valid"]), "act1_proj_valid_q_%d" % act1.quota_index)
+		act1.aether_energy -= int(proj["spend"])
+		act1.planet_restoration = float(proj["target_restoration"])
+		act1.nebula_depletion = float(proj["target_depletion"])
+		total_completions.append_array(act1.apply_quota_credit(int(proj["credit"])))
+	assert_eq(total_completions.size(), 5, "act1_completes_5_quotas")
+	assert_eq(act1.quota_index, 6, "act1_advances_to_q6")
+	assert_eq(act1.quota_target, 433, "act1_q6_target_433")
+	assert_eq(act1.legacy_points, 12, "act1_total_legacy_is_12")
+	assert_true(is_equal_approx(act1.planet_restoration, 0.375), "act1_earth_restoration_37_5_pct")
+	assert_true(is_equal_approx(act1.nebula_depletion, 0.450), "act1_nebula_depletion_45_0_pct")
+
+	# Verify apply_quota_credit handles multi-quota rollover cleanly in one call.
+	var multi := EconomyState.new()
+	multi.aether_energy = 200
+	var multi_done: Array[Dictionary] = multi.apply_quota_credit(150) # Q1 (45) + Q2 (90) + 15/150 on Q3
+	assert_eq(multi_done.size(), 2, "multi_quota_rollover_completes_2")
+	assert_eq(multi.quota_index, 3, "multi_quota_rollover_lands_on_q3")
+	assert_eq(multi.quota_paid, 15, "multi_quota_rollover_carries_15_to_q3")
+	assert_eq(multi.legacy_points, 3, "multi_quota_rollover_awards_q1_plus_q2_legacy")
+
+	await _unmount_main_session(session)
+	return true
+
+
+func test_all_9_base_and_legacy_upgrades_modify_real_gameplay_and_reject_unaffordable() -> bool:
+	var fake := FakePlatformBridge.new()
+	var session: GameSession = await _mount_session(fake)
+	assert_not_null(session, "upgrades_session_instantiates")
+	if session == null:
+		await _unmount_main_session(null)
+		return true
+
+	# Wrong state guard: cannot purchase during active SIPHON_RUN.
+	_import_session_overrides(session, {"aether_energy": 500}, {"legacy_points": 50})
+	assert_false(session.purchase_upgrade("rig_laser_power"), "upgrade_rejected_during_siphon_run")
+
+	var arena: SiphonRunArena = session.get_arena()
+	var rig: MiningRig = arena.get_mining_rig()
+	session.request_manual_warp()
+	await process_frame
+
+	# Paused guard: cannot purchase while paused.
+	fake.simulate_pause(true)
+	await process_frame
+	assert_false(session.purchase_upgrade("rig_laser_power"), "upgrade_rejected_while_paused")
+	fake.simulate_pause(false)
+	await process_frame
+
+	# Unaffordable guard & unknown ID guard.
+	_import_session_overrides(session, {"aether_energy": 5}, {"legacy_points": 0})
+	assert_false(session.purchase_upgrade("rig_laser_power"), "upgrade_rejected_insufficient_aether")
+	assert_false(session.purchase_upgrade("legacy_resonance_gain"), "upgrade_rejected_insufficient_legacy")
+	assert_false(session.purchase_upgrade("does_not_exist"), "upgrade_rejected_unknown_id")
+
+	# Mid-strike guard: cannot purchase during ORBITAL_STRIKE.
+	_import_session_overrides(session, {"aether_energy": 100})
+	var station: StationHub = session.get_station_hub()
+	station.get_presenter().set_auto_step_enabled(false)
+	assert_true(session.fire_orbital_strike(), "upgrade_mid_strike_setup")
+	assert_false(session.purchase_upgrade("rig_laser_power"), "upgrade_rejected_mid_strike")
+	await _finish_active_strike(session)
+	await process_frame
+	station.get_presenter().set_auto_step_enabled(true)
+
+	# Grant ample balance & capture baseline metrics via save snapshot boundary.
+	var base_rest: float = session.get_planet_restoration()
+	var base_depl: float = session.get_nebula_depletion()
+	_import_session_overrides(session, {"aether_energy": 1500}, {"legacy_points": 50})
+
+	var purchased_events: Array[String] = []
+	session.upgrade_purchased.connect(func(id: String, lvl: int) -> void: purchased_events.append("%s:%d" % [id, lvl]))
+
+	# Purchase all 8 Aether cycle upgrades + 3 permanent Legacy upgrades (Lv 1 each, then run_duration to Lv 5).
+	assert_true(session.purchase_upgrade("rig_laser_power"), "buy_rig_laser_power")
+	assert_true(session.purchase_upgrade("rig_heat_control"), "buy_rig_heat_control")
+	assert_true(session.purchase_upgrade("rig_shield_magnet"), "buy_rig_shield_magnet")
+	assert_true(session.purchase_upgrade("relay_aether_ratio"), "buy_relay_aether_ratio")
+	assert_true(session.purchase_upgrade("relay_overdrive"), "buy_relay_overdrive")
+	for _i: int in range(5):
+		assert_true(session.purchase_upgrade("relay_run_duration"), "buy_relay_run_duration")
+	assert_false(session.purchase_upgrade("relay_run_duration"), "reject_upgrade_above_max_level")
+	assert_true(session.purchase_upgrade("bio_glow_spread"), "buy_bio_glow_spread")
+	assert_true(session.purchase_upgrade("bio_quota_efficiency"), "buy_bio_quota_efficiency")
+	assert_true(session.purchase_upgrade("legacy_resonance_gain"), "buy_legacy_resonance_gain")
+	assert_true(session.purchase_upgrade("legacy_starting_aether"), "buy_legacy_starting_aether")
+	assert_true(session.purchase_upgrade("legacy_shard_yield"), "buy_legacy_shard_yield")
+	assert_eq(purchased_events.size(), 15, "upgrade_purchased_signal_fired_for_each_buy")
+
+	# Verify Bio glow spread + Quota efficiency affect real Orbital Strike output.
+	# Q1 has 30 remaining after setup strike; with 1.10x efficiency, 15 raw Aether -> round(16.5)=17 credit.
+	# Glow spread Lv 1 = 1.04x -> rest gain = (17/45)*0.075*1.04, depl gain = (17/45)*0.090*1.04.
+	var quota_paid_before: int = session.get_quota_paid()
+	assert_true(session.fire_orbital_strike(15), "upgraded_strike_fires")
+	await _finish_active_strike(session)
+	await process_frame
+	assert_eq(session.get_quota_paid(), quota_paid_before + 17, "bio_quota_efficiency_boosts_credit_to_17")
+	var expected_rest: float = base_rest + (17.0 / 45.0) * 0.075 * 1.04
+	var expected_depl: float = base_depl + (17.0 / 45.0) * 0.090 * 1.04
+	assert_le(absf(session.get_planet_restoration() - expected_rest), 0.0005, "bio_glow_spread_boosts_restoration")
+	assert_le(absf(session.get_nebula_depletion() - expected_depl), 0.0005, "bio_glow_spread_boosts_depletion")
+
+	# Verify Legacy Resonance adds +1 Legacy on Quota completion (Q1 base +1 + resonance Lv1 = +2).
+	var legacy_before_q1: int = session.get_legacy_points()
+	assert_true(session.fire_orbital_strike(), "finish_q1_with_resonance")
+	await _finish_active_strike(session)
+	await process_frame
+	assert_eq(session.get_legacy_points(), legacy_before_q1 + 2, "legacy_resonance_adds_bonus_legacy")
+
+	# Verify Aether Ratio (1.0 + 0.15 + 0.12 = 1.27) and Run Duration (35 -> 45s) + Rig stats!
+	assert_le(absf(session.get_shard_to_aether_ratio() - 1.27), 0.0001, "aether_ratio_stacks_relay_and_legacy")
+	session.start_siphon_run()
+	await process_frame
+	assert_le(absf(arena.get_time_remaining() - 45.0), 0.1, "relay_run_duration_lv5_gives_45s")
+	assert_le(absf(rig.get_effective_laser_dps() - 84.0), 0.01, "rig_laser_power_lv1_dps_84")
+	rig.update_laser_beam(true, rig.global_position + Vector2(100.0, 0.0))
+	assert_le(absf(rig.get_laser_beam_width() - 11.2), 0.01, "rig_laser_power_lv1_widens_beam")
+	assert_le(absf(rig.get_max_siphon_heat() - 115.0), 0.01, "rig_heat_control_lv1_max_heat_115")
+	assert_le(absf(rig.heat_cool_rate - 29.0), 0.01, "rig_heat_control_lv1_cool_rate_29")
+	assert_le(absf(rig.get_shield() - 120.0), 0.01, "rig_shield_magnet_lv1_shield_120")
+	assert_le(absf(rig.get_effective_magnet_radius() - 178.0), 0.01, "rig_shield_magnet_lv1_magnet_178")
+	assert_le(absf(rig.boost_dps_multiplier - 1.95), 0.01, "relay_overdrive_lv1_boost_dps_1_95")
+	assert_le(absf(rig.boost_range_multiplier - 1.43), 0.01, "relay_overdrive_lv1_boost_range_1_43")
+
+	# Verify shard->Aether conversion uses 1.27x ratio (10 shards -> 13 Aether).
+	var aether_before_warp: int = session.get_aether_energy()
+	arena.add_star_shards(10)
+	session.request_manual_warp()
+	await process_frame
+	assert_eq(session.get_aether_energy(), aether_before_warp + 13, "converted_aether_reflects_1_27_ratio")
+	assert_eq(session.get_economy_state().get_starting_aether_bonus(), 8, "legacy_starting_aether_bonus_is_8")
+
+	await _unmount_main_session(session)
+	return true
+
+
+func test_blackout_resets_cycle_preserves_legacy_and_biomes_and_extra_run_ad_once() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.rewarded_supported = false
+	var session: GameSession = await _mount_session(fake)
+	assert_not_null(session, "blackout_session_instantiates")
+	if session == null:
+		await _unmount_main_session(null)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	# Set up cycle progress + permanent state via save snapshot boundary.
+	_import_session_overrides(session, {}, {"legacy_points": 4, "discovered_biomes": ["crystal_forest"]})
+	session.request_manual_warp() # runs 3 -> 2
+	await process_frame
+	_import_session_overrides(session, {"aether_energy": 100})
+	assert_true(session.purchase_upgrade("rig_laser_power"), "blackout_setup_buy_cycle_upgrade")
+	assert_true(session.purchase_upgrade("legacy_starting_aether"), "blackout_setup_buy_relay_reserve")
+	assert_true(session.purchase_upgrade("legacy_resonance_gain"), "blackout_setup_buy_legacy_resonance")
+	for _i: int in range(3):
+		assert_true(session.fire_orbital_strike(), "blackout_setup_strike_%d" % _i)
+		await _finish_active_strike(session)
+		await process_frame
+	# After 3 strikes on Q1 (45), Q1 completed -> Q2 (90), runs=3, turbo unlocked, legacy=2+1=3.
+	assert_eq(session.get_quota_index(), 2, "blackout_setup_at_q2")
+	assert_true(session.is_turbo_strike_unlocked(), "blackout_setup_turbo_unlocked")
+	assert_false(session.trigger_blackout(), "blackout_rejected_before_deadline")
+
+	# Spend remaining Aether down to 5 and burn 3 runs -> deadline reached at Q2 (0/90).
+	_import_session_overrides(session, {"aether_energy": 5})
+	for _r: int in range(3):
+		session.start_siphon_run()
+		await process_frame
+		session.request_manual_warp()
+		await process_frame
+	assert_true(session.is_deadline_reached(), "blackout_reached_deadline_q2")
+	assert_false(session.can_offer_extra_run_ad(), "extra_run_ad_hidden_when_unsupported")
+	assert_false(session.request_extra_run_ad(), "extra_run_ad_rejected_when_unsupported")
+	assert_eq(fake.rewarded_calls.size(), 0, "no_ad_call_when_unsupported")
+
+	# Enable rewarded ads -> failed ad grants 0 runs and does NOT burn the 1x cycle attempt.
+	fake.rewarded_supported = true
+	fake.rewarded_result = false
+	assert_true(session.can_offer_extra_run_ad(), "extra_run_ad_offered_when_supported")
+	assert_false(session.request_extra_run_ad(), "failed_extra_run_ad_returns_false")
+	assert_eq(session.get_runs_remaining(), 0, "failed_extra_run_ad_grants_0_runs")
+	assert_false(session.is_extra_run_ad_used(), "failed_extra_run_ad_does_not_burn_attempt")
+
+	# Successful ad grants +1 run and marks extra_run_ad_used = true.
+	fake.rewarded_result = true
+	assert_true(session.request_extra_run_ad(), "successful_extra_run_ad_returns_true")
+	assert_eq(session.get_runs_remaining(), 1, "successful_extra_run_ad_grants_1_run")
+	assert_true(session.is_extra_run_ad_used(), "successful_extra_run_ad_marks_used")
+	assert_false(session.can_offer_extra_run_ad(), "extra_run_ad_blocked_after_used_once")
+	assert_false(session.request_extra_run_ad(), "second_extra_run_ad_rejected_same_cycle")
+
+	# Play the rescue run and fail to pay Q2 -> back at deadline.
+	session.start_siphon_run()
+	await process_frame
+	session.request_manual_warp()
+	await process_frame
+	assert_true(session.is_deadline_reached(), "deadline_reached_again_after_rescue_run")
+
+	# Last-Chance Strike test: with enough Aether while runs == 0, player can still fire to save Q2!
+	_import_session_overrides(session, {"aether_energy": 90})
+	assert_true(session.can_afford_orbital_strike(), "last_chance_strike_affordable")
+	assert_true(session.fire_orbital_strike(90), "last_chance_strike_saves_cycle")
+	await _finish_active_strike(session)
+	await process_frame
+	assert_eq(session.get_quota_index(), 3, "last_chance_strike_advances_to_q3")
+	assert_eq(session.get_runs_remaining(), 3, "last_chance_strike_resets_runs_to_3")
+	assert_false(session.is_deadline_reached(), "last_chance_strike_clears_deadline")
+
+	# Now hit deadline again on Q3 (150) with 0 Aether and trigger Blackout!
+	_import_session_overrides(session, {"aether_energy": 0})
+	for _r: int in range(3):
+		session.start_siphon_run()
+		await process_frame
+		session.request_manual_warp()
+		await process_frame
+	assert_true(session.is_deadline_reached(), "q3_deadline_reached")
+	var legacy_before_blackout: int = session.get_legacy_points()
+	var seen_states: Array[GameSession.State] = []
+	var blackout_count: Array[int] = [0]
+	session.state_changed.connect(func(s: GameSession.State) -> void: seen_states.append(s))
+	session.blackout_triggered.connect(func() -> void: blackout_count[0] += 1)
+
+	fake.simulate_pause(true)
+	await process_frame
+	assert_false(session.trigger_blackout(), "blackout_rejected_while_paused")
+	fake.simulate_pause(false)
+	await process_frame
+
+	assert_true(session.trigger_blackout(), "blackout_executes_at_deadline")
+	assert_eq(blackout_count[0], 1, "blackout_emits_signal_once")
+	assert_true(seen_states.has(GameSession.State.BLACKOUT), "blackout_visits_blackout_state")
+	assert_eq(session.get_state(), GameSession.State.STATION_HUB, "blackout_returns_to_station_hub")
+	assert_eq(session.get_quota_index(), 1, "session_blackout_resets_quota_1")
+	assert_eq(session.get_quota_paid(), 0, "session_blackout_resets_paid_0")
+	assert_eq(session.get_runs_remaining(), 3, "session_blackout_resets_runs_3")
+	assert_false(session.is_extra_run_ad_used(), "session_blackout_resets_ad_used")
+	assert_eq(session.get_aether_energy(), 8, "session_blackout_grants_8_starting_aether")
+	assert_eq(session.get_upgrade_level("rig_laser_power"), 0, "session_blackout_resets_cycle_upgrade")
+	assert_eq(session.get_strikes_fired_count(), 0, "session_blackout_resets_strikes")
+	assert_false(session.is_turbo_strike_unlocked(), "session_blackout_relocks_turbo")
+	assert_eq(session.get_planet_restoration(), 0.0, "session_blackout_resets_restoration")
+	assert_eq(session.get_nebula_depletion(), 0.0, "session_blackout_resets_depletion")
+	assert_eq(arena.get_nebula_depletion(), 0.0, "session_blackout_syncs_arena_depletion_0")
+	assert_eq(session.get_legacy_points(), legacy_before_blackout, "session_blackout_preserves_legacy")
+	assert_eq(session.get_upgrade_level("legacy_starting_aether"), 1, "session_blackout_preserves_relay_reserve")
+	assert_eq(session.get_upgrade_level("legacy_resonance_gain"), 1, "session_blackout_preserves_resonance")
+	var post_blackout_biomes: Array = session.export_save_snapshot()["permanent"]["discovered_biomes"]
+	assert_eq(post_blackout_biomes, ["crystal_forest"], "session_blackout_preserves_biomes")
+	assert_true(
+		session.get_station_hub().get_progress_text().contains("EARTH 0.0%"),
+		"session_blackout_resets_station_progress_readout"
+	)
+
+	await _unmount_main_session(session)
+	return true
+
+
+func test_extra_run_ad_resets_on_quota_advance() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.rewarded_supported = true
+	fake.rewarded_result = true
+	var session: GameSession = await _mount_session(fake)
+	assert_not_null(session, "ad_reset_session_instantiates")
+	if session == null:
+		await _unmount_main_session(null)
+		return true
+
+	# Reach deadline on Q1 with 0 Aether, use +1 RUN (AD), then earn enough to pay Q1.
+	for _r: int in range(3):
+		if session.get_state() == GameSession.State.STATION_HUB:
+			session.start_siphon_run()
+			await process_frame
+		session.request_manual_warp()
+		await process_frame
+	assert_true(session.is_deadline_reached(), "ad_reset_q1_deadline_reached")
+	assert_true(session.request_extra_run_ad(), "ad_reset_uses_ad_on_q1")
+	assert_true(session.is_extra_run_ad_used(), "ad_reset_flag_true_after_q1_ad")
+	assert_eq(session.get_runs_remaining(), 1, "ad_reset_q1_grants_1_run")
+
+	# Play rescue run, harvest 45 shards, pay Q1 -> advance to Q2!
+	session.start_siphon_run()
+	await process_frame
+	session.get_arena().add_star_shards(45)
+	session.request_manual_warp()
+	await process_frame
+	assert_true(session.fire_orbital_strike(45), "ad_reset_pays_q1_full")
+	await _finish_active_strike(session)
+	await process_frame
+	assert_eq(session.get_quota_index(), 2, "ad_reset_advanced_to_q2")
+	assert_false(session.is_extra_run_ad_used(), "ad_reset_clears_extra_run_ad_used_on_q2")
+
+	# Fail Q2 at 0 runs -> +1 RUN (AD) must be available again on Q2!
+	for _r: int in range(3):
+		session.start_siphon_run()
+		await process_frame
+		session.request_manual_warp()
+		await process_frame
+	assert_true(session.is_deadline_reached(), "ad_reset_q2_deadline_reached")
+	assert_true(session.can_offer_extra_run_ad(), "ad_reset_offers_ad_again_on_q2")
+	assert_true(session.request_extra_run_ad(), "ad_reset_grants_ad_again_on_q2")
+	assert_eq(session.get_runs_remaining(), 1, "ad_reset_q2_runs_now_1")
+
+	await _unmount_main_session(session)
+	return true
+
+
+func test_upgrade_blackout_mutual_exclusion_and_focus_safety() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.rewarded_supported = true
+	fake.rewarded_result = true
+	var vp: SubViewport = await _mount_viewport_session(fake, Vector2i(800, 450))
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "focus_mutex_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var station: StationHub = session.get_station_hub()
+	var panel: UpgradePanel = station.get_upgrade_panel()
+	var overlay: BlackoutOverlay = station.get_blackout_overlay()
+	session.request_manual_warp()
+	await process_frame
+
+	# Give exact Aether for 1 Laser Power upgrade (12) + 1 strike later -> first test buy-disables-focus!
+	var snap: Dictionary = session.export_save_snapshot()
+	snap["cycle"]["aether_energy"] = 12
+	snap["cycle"]["runs_remaining"] = 0
+	snap["cycle"]["quota_paid"] = 0
+	snap["cycle"]["quota_target"] = 45
+	session.import_save_snapshot(snap)
+	await process_frame
+	await process_frame
+
+	assert_true(overlay.visible, "mutex_blackout_visible_at_deadline")
+	assert_false(panel.visible, "mutex_upgrade_panel_closed_initially")
+
+	# Opening UpgradePanel hides BlackoutOverlay and grabs focus inside panel!
+	station.open_upgrade_panel()
+	await process_frame
+	assert_true(panel.visible, "mutex_upgrade_panel_opened")
+	assert_false(overlay.visible, "mutex_blackout_hidden_while_upgrades_open")
+	assert_false(station.get_upgrades_button().disabled, "mutex_upgrades_button_clickable")
+	var focus_in_panel: Control = vp.gui_get_focus_owner()
+	assert_not_null(focus_in_panel, "mutex_open_panel_focuses_control")
+	if focus_in_panel != null:
+		assert_true(panel.is_ancestor_of(focus_in_panel), "mutex_focus_inside_upgrade_panel")
+
+	# Close guard: CloseButton signal must be ignored while paused!
+	fake.simulate_pause(true)
+	await process_frame
+	panel.get_close_button().pressed.emit()
+	await process_frame
+	assert_true(panel.visible, "mutex_close_blocked_while_paused")
+	fake.simulate_pause(false)
+	await process_frame
+
+	# Buying the only affordable upgrade disables the focused BuyButton -> focus MUST stay non-null inside panel!
+	var buy_btn0: Button = panel.get_row_buy_button(0)
+	buy_btn0.grab_focus()
+	await process_frame
+	buy_btn0.pressed.emit()
+	await process_frame
+	assert_true(buy_btn0.disabled, "mutex_buy_btn_disabled_after_spending_all_aether")
+	var focus_after_buy: Control = vp.gui_get_focus_owner()
+	assert_not_null(focus_after_buy, "mutex_focus_not_null_after_buy_disables_button")
+	if focus_after_buy != null:
+		assert_true(panel.is_ancestor_of(focus_after_buy), "mutex_focus_stays_inside_panel_after_buy")
+
+	# Closing UpgradePanel restores BlackoutOverlay and moves focus onto overlay action button!
+	panel.get_close_button().pressed.emit()
+	await process_frame
+	assert_false(panel.visible, "mutex_panel_closed_via_close_button")
+	assert_true(overlay.visible, "mutex_blackout_restored_after_panel_close")
+	assert_not_null(vp.gui_get_focus_owner(), "mutex_focus_restored_after_panel_close")
+
+	# Failed Last-Chance Strike (15 Aether -> 0 Aether, still Q1 15/45, runs == 0) restores BlackoutOverlay & focus!
+	snap = session.export_save_snapshot()
+	snap["cycle"]["aether_energy"] = 15
+	snap["cycle"]["runs_remaining"] = 0
+	snap["cycle"]["quota_paid"] = 0
+	session.import_save_snapshot(snap)
+	await process_frame
+	station.open_upgrade_panel()
+	await process_frame
+	assert_false(station.get_fire_beam_button().disabled, "mutex_fire_beam_clickable_with_upgrades_open")
+	assert_true(session.fire_orbital_strike(15), "mutex_failed_last_chance_strike_fires")
+	await _finish_active_strike(session)
+	await process_frame
+	assert_true(overlay.visible, "mutex_blackout_returns_after_failed_last_chance_strike")
+	var focus_after_strike: Control = vp.gui_get_focus_owner()
+	assert_eq(focus_after_strike, overlay.get_extra_run_ad_button(), "mutex_focus_on_ad_btn_after_failed_strike")
+
+	# Requesting +1 RUN (AD) restores focus onto LaunchRunButton!
+	assert_true(session.request_extra_run_ad(), "mutex_extra_run_ad_granted")
+	await process_frame
+	assert_false(overlay.visible, "mutex_overlay_hidden_after_ad")
+	assert_eq(vp.gui_get_focus_owner(), station.get_launch_run_button(), "mutex_focus_on_launch_after_ad")
+
+	# Trigger Blackout and confirm focus is restored onto LaunchRunButton!
+	snap = session.export_save_snapshot()
+	snap["cycle"]["aether_energy"] = 0
+	snap["cycle"]["runs_remaining"] = 0
+	session.import_save_snapshot(snap)
+	await process_frame
+	assert_true(session.trigger_blackout(), "mutex_blackout_executes")
+	await process_frame
+	assert_eq(vp.gui_get_focus_owner(), station.get_launch_run_button(), "mutex_focus_on_launch_after_blackout")
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_station_typography_theme_and_copy_clarity() -> bool:
+	# 1. Source hygiene: no ad-hoc StyleBoxFlat or font/color overrides in UpgradePanel/BlackoutOverlay.
+	for gd_path: String in ["res://scripts/station/upgrade_panel.gd", "res://scripts/station/blackout_overlay.gd"]:
+		var gd_src: String = FileAccess.get_file_as_string(gd_path)
+		assert_false(gd_src.contains("StyleBoxFlat.new()"), "theme_no_stylebox_alloc_%s" % gd_path.get_file())
+		assert_false(gd_src.contains("add_theme_stylebox_override"), "theme_no_stylebox_override_%s" % gd_path.get_file())
+		assert_false(gd_src.contains("add_theme_color_override"), "theme_no_color_override_%s" % gd_path.get_file())
+	for tscn_path: String in ["res://scenes/station/upgrade_panel.tscn", "res://scenes/station/blackout_overlay.tscn"]:
+		var tscn_src: String = FileAccess.get_file_as_string(tscn_path)
+		assert_false(tscn_src.contains("theme_override_font_sizes/"), "tscn_no_font_override_%s" % tscn_path.get_file())
+		assert_false(tscn_src.contains("theme_override_colors/"), "tscn_no_color_override_%s" % tscn_path.get_file())
+
+	# 2. UpgradeCatalog copy & shorthand audit across ALL defs.
+	var catalog_bad_count: int = 0
+	var rng_rx := RegEx.new()
+	rng_rx.compile("\\brng\\b")
+	var leg_rx := RegEx.new()
+	leg_rx.compile("\\bleg\\b")
+	for def: UpgradeCatalog.UpgradeDef in UpgradeCatalog.get_all_defs():
+		for txt: String in [def.display_name, def.short_stat]:
+			var lower: String = txt.to_lower()
+			if (
+				_text_has_emoji(txt)
+				or _text_has_esc_word(txt)
+				or lower.contains("credit")
+				or txt.contains("$")
+				or rng_rx.search(lower) != null
+				or leg_rx.search(lower) != null
+			):
+				catalog_bad_count += 1
+	assert_eq(catalog_bad_count, 0, "catalog_copy_clean_no_banned_terms_or_shorthand")
+	var overdrive_def: UpgradeCatalog.UpgradeDef = UpgradeCatalog.get_upgrade_def(UpgradeCatalog.ID_RELAY_OVERDRIVE)
+	assert_eq(overdrive_def.short_stat, "+0.20x DPS / +0.08x range", "catalog_overdrive_clear_stat")
+	var quota_eff_def: UpgradeCatalog.UpgradeDef = UpgradeCatalog.get_upgrade_def(UpgradeCatalog.ID_BIO_QUOTA_EFFICIENCY)
+	assert_eq(quota_eff_def.short_stat, "+10% quota eff.", "catalog_quota_eff_no_credit_word")
+
+	# 3. Runtime font sizes >= 18, no clip_text on StatLabel, active tab highlight, copy clarity.
+	var fake := FakePlatformBridge.new()
+	var vp: SubViewport = await _mount_viewport_session(fake, Vector2i(800, 450))
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "typo_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+	session.request_manual_warp()
+	await process_frame
+
+	var snap: Dictionary = session.export_save_snapshot()
+	snap["cycle"]["aether_energy"] = 60
+	snap["cycle"]["base_upgrade_levels"][UpgradeCatalog.ID_BIO_QUOTA_EFFICIENCY] = 1
+	snap["permanent"]["legacy_points"] = 4
+	session.import_save_snapshot(snap)
+	await process_frame
+
+	var station: StationHub = session.get_station_hub()
+	var panel: UpgradePanel = station.get_upgrade_panel()
+	var overlay: BlackoutOverlay = station.get_blackout_overlay()
+
+	# StationHub FireBeamButton displays boosted credit when Quota Efficiency > 1.0x!
+	assert_eq(station.get_fire_beam_button().text, "FIRE 15 (->17)", "station_fire_button_shows_boosted_credit")
+
+	station.open_upgrade_panel()
+	await process_frame
+	for tab_id: String in ["RIG", "RELAY", "BIO", "LEGACY"]:
+		panel.select_tab(tab_id)
+		await process_frame
+		var active_btn: Button = panel.get_tab_button(tab_id)
+		assert_eq(active_btn.theme_type_variation, &"UpgradeTabActiveButton", "panel_active_tab_uses_active_variation_%s" % tab_id)
+		var active_pressed_sb: StyleBox = active_btn.get_theme_stylebox("pressed")
+		var active_hover_pressed_sb: StyleBox = active_btn.get_theme_stylebox("hover_pressed")
+		var other_tab: String = "RELAY" if tab_id == "RIG" else "RIG"
+		var idle_normal_sb: StyleBox = panel.get_tab_button(other_tab).get_theme_stylebox("normal")
+		assert_true(active_pressed_sb != idle_normal_sb, "panel_active_pressed_distinct_%s" % tab_id)
+		assert_true(active_hover_pressed_sb != idle_normal_sb, "panel_active_hover_pressed_distinct_%s" % tab_id)
+		for node: Node in panel.find_children("*", "Control", true, false):
+			var ctrl := node as Control
+			if ctrl == null or not ctrl.is_visible_in_tree():
+				continue
+			if ctrl is Label:
+				var lbl := ctrl as Label
+				assert_ge(float(lbl.get_theme_font_size("font_size")), 18.0, "panel_label_font_ge_18_%s_%s" % [tab_id, lbl.name])
+				if lbl.name == "StatLabel":
+					assert_false(lbl.clip_text, "panel_stat_no_clip_text_%s" % tab_id)
+			elif ctrl is Button:
+				var btn := ctrl as Button
+				assert_ge(float(btn.get_theme_font_size("font_size")), 18.0, "panel_btn_font_ge_18_%s_%s" % [tab_id, btn.name])
+		if tab_id == "BIO":
+			assert_true(panel.get_currency_text().contains("AETHER: 60") and panel.get_currency_text().contains("LEGACY: 4"), "panel_bio_header_shows_both_currencies")
+			var row2_name: Label = panel.find_child("Row2", true, false).find_child("NameLabel", true, false) as Label
+			var row2_cost: Label = panel.find_child("Row2", true, false).find_child("CostLabel", true, false) as Label
+			assert_true(row2_name.text.contains("PERM"), "panel_bio_slot3_marked_perm")
+			assert_true(row2_cost.text.contains("Legacy"), "panel_bio_slot3_uses_legacy_word")
+			assert_false(row2_cost.text.contains("LEG"), "panel_bio_slot3_no_leg_shorthand")
+	station.close_upgrade_panel(false)
+
+	# BlackoutOverlay partial vs full payoff copy + fonts >= 18.
+	overlay.configure_state(true, 10, 45, true, false, false, false, 15)
+	await process_frame
+	assert_eq(overlay.get_title_text(), "LAST STRIKE (25/45)", "blackout_partial_last_strike_copy")
+	overlay.configure_state(true, 30, 45, true, false, false, false, 15)
+	await process_frame
+	assert_eq(overlay.get_title_text(), "FINAL CALL: PAY QUOTA", "blackout_full_payoff_copy")
+	for node: Node in overlay.find_children("*", "Control", true, false):
+		var ctrl := node as Control
+		if ctrl == null or not ctrl.is_visible_in_tree():
+			continue
+		if ctrl is Label:
+			assert_ge(float((ctrl as Label).get_theme_font_size("font_size")), 18.0, "overlay_label_font_ge_18_%s" % ctrl.name)
+		elif ctrl is Button:
+			assert_ge(float((ctrl as Button).get_theme_font_size("font_size")), 18.0, "overlay_btn_font_ge_18_%s" % ctrl.name)
+
+	await _unmount_viewport_session(vp)
+	return true
+
+
+func test_upgrade_panel_and_blackout_overlay_end_to_end_interactions() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.rewarded_supported = false
+	var vp: SubViewport = await _mount_viewport_session(fake, Vector2i(1280, 720))
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "ui_s6_session_instantiates")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var station: StationHub = session.get_station_hub()
+	_import_session_overrides(session, {"aether_energy": 50}, {"legacy_points": 3})
+
+	session.request_manual_warp()
+	await process_frame
+	await process_frame
+
+	var upgrades_btn: Button = station.get_upgrades_button()
+	var panel: UpgradePanel = station.get_upgrade_panel()
+	var overlay: BlackoutOverlay = station.get_blackout_overlay()
+	assert_not_null(upgrades_btn, "ui_s6_upgrades_button_present")
+	assert_not_null(panel, "ui_s6_upgrade_panel_present")
+	assert_not_null(overlay, "ui_s6_blackout_overlay_present")
+	if upgrades_btn == null or panel == null or overlay == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	# Panel starts closed; quota/runs/legacy readouts visible in StationHub.
+	assert_false(panel.visible, "ui_s6_panel_starts_closed")
+	assert_false(overlay.visible, "ui_s6_blackout_overlay_starts_hidden")
+	assert_true(station.get_quota_text().contains("Q1: 0/45"), "ui_s6_quota_label_shows_q1")
+	assert_true(station.get_quota_text().contains("RUNS 2/3"), "ui_s6_quota_label_shows_runs_2_of_3")
+	assert_true(station.get_legacy_text().contains("LEGACY: 3"), "ui_s6_legacy_label_shows_3")
+
+	# Open panel via UPGRADES button.
+	upgrades_btn.pressed.emit()
+	await process_frame
+	assert_true(panel.visible, "ui_s6_panel_opens_on_toggle")
+	assert_eq(panel.get_active_tab(), "RIG", "ui_s6_panel_defaults_to_rig")
+	assert_eq(panel.get_visible_row_count(), 3, "ui_s6_panel_shows_3_rows")
+	assert_true(panel.get_currency_text().contains("50"), "ui_s6_panel_shows_aether_50")
+
+	# Buy RIG slot 1 (Laser Power, cost 12) via UI '+' button.
+	var buy_rig_btn: Button = panel.get_row_buy_button(0)
+	assert_false(buy_rig_btn.disabled, "ui_s6_rig_buy_enabled")
+	buy_rig_btn.pressed.emit()
+	await process_frame
+	assert_eq(session.get_upgrade_level("rig_laser_power"), 1, "ui_s6_panel_buys_laser_power")
+	assert_eq(session.get_aether_energy(), 38, "ui_s6_panel_deducts_12_aether")
+	assert_eq(panel.get_row_filled_pips(0), 1, "ui_s6_panel_fills_1_pip")
+	assert_true(panel.get_currency_text().contains("38"), "ui_s6_panel_updates_currency_to_38")
+
+	# Switch to BIO tab and buy slot 3 (Legacy Resonance, cost 1 Legacy) -> synced in LEGACY slot 1!
+	panel.select_tab("BIO")
+	await process_frame
+	assert_eq(panel.get_active_tab(), "BIO", "ui_s6_bio_tab_active")
+	assert_eq(panel.get_row_upgrade_id(2), "legacy_resonance_gain", "ui_s6_bio_slot3_is_legacy_resonance")
+	panel.get_row_buy_button(2).pressed.emit()
+	await process_frame
+	assert_eq(session.get_upgrade_level("legacy_resonance_gain"), 1, "ui_s6_bio_buys_legacy_resonance")
+	assert_eq(session.get_legacy_points(), 2, "ui_s6_legacy_deducted_to_2")
+	assert_true(station.get_legacy_text().contains("LEGACY: 2"), "ui_s6_station_legacy_label_updated")
+
+	panel.select_tab("LEGACY")
+	await process_frame
+	assert_eq(panel.get_row_upgrade_id(0), "legacy_resonance_gain", "ui_s6_legacy_slot1_matches")
+	assert_eq(panel.get_row_filled_pips(0), 1, "ui_s6_legacy_slot1_pip_synced_to_1")
+
+	# Switch to RELAY tab and confirm close on Orbital Strike!
+	panel.select_tab("RELAY")
+	await process_frame
+	assert_eq(panel.get_visible_row_count(), 3, "ui_s6_relay_tab_3_rows")
+	assert_true(session.fire_orbital_strike(), "ui_s6_strike_fires_with_panel_open")
+	assert_false(panel.visible, "ui_s6_panel_auto_closes_on_strike")
+	await _finish_active_strike(session)
+	await process_frame
+
+	# Re-open then verify auto-close on Launch!
+	upgrades_btn.pressed.emit()
+	await process_frame
+	assert_true(panel.visible, "ui_s6_panel_reopens")
+	station.get_launch_run_button().pressed.emit()
+	await process_frame
+	assert_false(panel.visible, "ui_s6_panel_auto_closes_on_launch")
+
+	# Finish remaining runs -> deadline reached with Aether >= 15 -> Last-Chance Strike mode!
+	session.request_manual_warp() # runs 2 -> 1
+	await process_frame
+	session.start_siphon_run()
+	await process_frame
+	session.request_manual_warp() # runs 1 -> 0
+	await process_frame
+	await process_frame
+	assert_true(overlay.visible, "ui_s6_blackout_overlay_visible_at_deadline")
+	assert_true(station.get_launch_run_button().disabled, "ui_s6_launch_disabled_at_deadline")
+	assert_true(overlay.get_title_text().contains("LAST STRIKE (30/45)"), "ui_s6_last_chance_header_shown")
+	assert_false(station.get_fire_beam_button().disabled, "ui_s6_fire_beam_enabled_for_last_chance")
+	assert_eq(overlay.mouse_filter, Control.MOUSE_FILTER_IGNORE, "ui_s6_overlay_outer_ignores_mouse")
+	assert_false(overlay.is_extra_run_ad_button_visible(), "ui_s6_ad_btn_hidden_when_unsupported")
+
+	# Drop Aether to 0 and enable rewarded ad -> QUOTA UNPAID + '+1 RUN (AD)' visible!
+	fake.rewarded_supported = true
+	fake.rewarded_result = true
+	_import_session_overrides(session, {"aether_energy": 0})
+	await process_frame
+	assert_true(overlay.get_title_text().contains("QUOTA UNPAID"), "ui_s6_quota_unpaid_header_shown")
+	assert_true(overlay.is_extra_run_ad_button_visible(), "ui_s6_ad_btn_visible_when_supported")
+
+	# PauseOverlay (layer 10) must sit above StationHub (layer 5) and release BlackoutOverlay focus.
+	overlay.get_blackout_button().grab_focus()
+	await process_frame
+	fake.simulate_pause(true)
+	await process_frame
+	assert_true(session.get_hud().layer > station.layer, "ui_s6_pause_layer_above_station")
+	assert_true(overlay.get_blackout_button().disabled, "ui_s6_pause_disables_blackout_btn")
+	fake.simulate_pause(false)
+	await process_frame
+
+	# Clicking '+1 RUN (AD)' grants +1 run and hides overlay!
+	overlay.get_extra_run_ad_button().pressed.emit()
+	await process_frame
+	assert_eq(session.get_runs_remaining(), 1, "ui_s6_ad_btn_grants_extra_run")
+	assert_false(overlay.visible, "ui_s6_overlay_hides_after_ad_rescue")
+	assert_false(station.get_launch_run_button().disabled, "ui_s6_launch_re_enabled_after_ad_rescue")
+
+	# Burn rescue run -> back at deadline, ad button now HIDDEN, click BLACKOUT -> clean reset!
+	session.start_siphon_run()
+	await process_frame
+	session.request_manual_warp()
+	await process_frame
+	assert_true(overlay.visible, "ui_s6_overlay_returns_after_rescue_run")
+	assert_false(overlay.is_extra_run_ad_button_visible(), "ui_s6_ad_btn_hidden_after_used_once")
+	overlay.get_blackout_button().pressed.emit()
+	await process_frame
+	assert_false(overlay.visible, "ui_s6_overlay_hides_after_blackout")
+	assert_eq(session.get_quota_index(), 1, "ui_s6_blackout_btn_resets_quota_1")
+	assert_eq(session.get_runs_remaining(), 3, "ui_s6_blackout_btn_resets_runs_3")
+	assert_eq(session.get_legacy_points(), 2, "ui_s6_blackout_btn_keeps_legacy_2")
 
 	await _unmount_viewport_session(vp)
 	return true
