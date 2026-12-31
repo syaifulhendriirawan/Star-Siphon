@@ -49,11 +49,13 @@ var _crystals_shattered: int = 0
 var _respawn_timer: float = 0.0
 var _pulsar_spawn_timer: float = 6.5
 var _auto_pulsar_enabled: bool = true
+var _nebula_depletion: float = 0.0
 
 
 func _ready() -> void:
 	if _backdrop != null:
 		_backdrop.build(spawn_seed)
+		_backdrop.set_depletion(_nebula_depletion)
 	_update_bounds_outline()
 	if _mining_rig != null:
 		_mining_rig.configure_bounds(arena_bounds)
@@ -165,6 +167,16 @@ func set_auto_pulsar_enabled(enabled: bool) -> void:
 	_auto_pulsar_enabled = enabled
 	if _auto_pulsar_enabled:
 		_pulsar_spawn_timer = pulsar_first_delay
+
+
+func set_nebula_depletion(ratio: float) -> void:
+	_nebula_depletion = clampf(ratio, 0.0, 1.0)
+	if _backdrop != null:
+		_backdrop.set_depletion(_nebula_depletion)
+
+
+func get_nebula_depletion() -> float:
+	return _nebula_depletion
 
 
 func spawn_pulsar_wave(

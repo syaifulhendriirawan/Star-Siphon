@@ -73,7 +73,7 @@ try {
 	if (-not [string]::IsNullOrEmpty($stderr)) { Write-Host $stderr.TrimEnd() }
 
 	$combined = ($stdout + "`n" + $stderr) -split "`r?`n"
-	$errorLines = $combined | Where-Object { $_ -match '^\s*(SCRIPT ERROR:|ERROR:|Parse Error:)' }
+	$errorLines = $combined | Where-Object { $_ -match '^\s*(SCRIPT ERROR:|ERROR:|Parse Error:|SHADER ERROR:)|Shader compilation failed' }
 
 	if ($SelfTestFail) {
 		if ($exitCode -eq 1) {
