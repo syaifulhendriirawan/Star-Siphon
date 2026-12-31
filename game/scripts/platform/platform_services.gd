@@ -64,6 +64,24 @@ func load_data() -> String:
 	return _bridge.load_data()
 
 
+func show_interstitial() -> bool:
+	if _bridge == null:
+		return false
+	return _bridge.show_interstitial()
+
+
+func is_rewarded_supported() -> bool:
+	if _bridge == null:
+		return false
+	return _bridge.is_rewarded_supported()
+
+
+func show_rewarded(placement_id: String) -> bool:
+	if _bridge == null:
+		return false
+	return _bridge.show_rewarded(placement_id)
+
+
 func get_device_type() -> String:
 	if _bridge == null:
 		return "desktop"
