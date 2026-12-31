@@ -1,0 +1,147 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/siphon_run_hud.gd" id="1_hud"]
+
+[node name="SiphonRunHud" type="CanvasLayer"]
+layer = 10
+script = ExtResource("1_hud")
+
+[node name="HudRoot" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="TopMargin" type="MarginContainer" parent="HudRoot"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_bottom = 76.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 16
+theme_override_constants/margin_top = 14
+theme_override_constants/margin_right = 16
+theme_override_constants/margin_bottom = 8
+
+[node name="TopBar" type="HBoxContainer" parent="HudRoot/TopMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="ShardsPanel" type="PanelContainer" parent="HudRoot/TopMargin/TopBar"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="ShardsLabel" type="Label" parent="HudRoot/TopMargin/TopBar/ShardsPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+text = "STAR SHARDS: 0"
+vertical_alignment = 1
+
+[node name="LeftSpacer" type="Control" parent="HudRoot/TopMargin/TopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="TimerPanel" type="PanelContainer" parent="HudRoot/TopMargin/TopBar"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="TimerLabel" type="Label" parent="HudRoot/TopMargin/TopBar/TimerPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+text = "35.0s"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="RightSpacer" type="Control" parent="HudRoot/TopMargin/TopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="WarpButton" type="Button" parent="HudRoot/TopMargin/TopBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(116, 42)
+layout_mode = 2
+text = "WARP"
+
+[node name="SummaryOverlay" type="CenterContainer" parent="HudRoot"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="SummaryPanel" type="PanelContainer" parent="HudRoot/SummaryOverlay"]
+custom_minimum_size = Vector2(360, 0)
+layout_mode = 2
+
+[node name="SummaryMargin" type="MarginContainer" parent="HudRoot/SummaryOverlay/SummaryPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 20
+theme_override_constants/margin_bottom = 18
+
+[node name="SummaryBox" type="VBoxContainer" parent="HudRoot/SummaryOverlay/SummaryPanel/SummaryMargin"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="SummaryTitle" type="Label" parent="HudRoot/SummaryOverlay/SummaryPanel/SummaryMargin/SummaryBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "SIPHON RUN COMPLETE"
+horizontal_alignment = 1
+
+[node name="SummaryReasonLabel" type="Label" parent="HudRoot/SummaryOverlay/SummaryPanel/SummaryMargin/SummaryBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Manual Warp to Orbital Station"
+horizontal_alignment = 1
+
+[node name="SummaryShardsLabel" type="Label" parent="HudRoot/SummaryOverlay/SummaryPanel/SummaryMargin/SummaryBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Star Shards Harvested: 0"
+horizontal_alignment = 1
+
+[node name="RestartButton" type="Button" parent="HudRoot/SummaryOverlay/SummaryPanel/SummaryMargin/SummaryBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 48)
+layout_mode = 2
+size_flags_horizontal = 4
+text = "Launch Siphon Run"
+
+[node name="PauseOverlay" type="CenterContainer" parent="HudRoot"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="PausePanel" type="PanelContainer" parent="HudRoot/PauseOverlay"]
+custom_minimum_size = Vector2(220, 72)
+layout_mode = 2
+
+[node name="PauseLabel" type="Label" parent="HudRoot/PauseOverlay/PausePanel"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "PAUSED"
+horizontal_alignment = 1
+vertical_alignment = 1
