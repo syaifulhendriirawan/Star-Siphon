@@ -11,16 +11,18 @@ signal master_volume_changed(value: float, persist: bool)
 signal muted_toggled(muted: bool)
 signal turbo_strike_toggled(enabled: bool)
 
-const MIN_CARD_WIDTH: float = 300.0
 const MAX_CARD_WIDTH: float = 440.0
 const CARD_SIDE_MARGIN: float = 12.0
 
 @onready var _overlay_root: Control = $OverlayRoot
 @onready var _card_panel: PanelContainer = %CardPanel
+@onready var _title_label: Label = $OverlayRoot/CenterWrap/CardPanel/CardVBox/TitleRow/TitleLabel
 @onready var _close_button: Button = %CloseButton
+@onready var _shake_label: Label = $OverlayRoot/CenterWrap/CardPanel/CardVBox/ShakeRow/ShakeLabel
 @onready var _shake_slider: HSlider = %ShakeSlider
 @onready var _shake_value_label: Label = %ShakeValueLabel
 @onready var _flash_button: Button = %FlashButton
+@onready var _volume_label: Label = $OverlayRoot/CenterWrap/CardPanel/CardVBox/VolumeRow/VolumeLabel
 @onready var _volume_slider: HSlider = %VolumeSlider
 @onready var _volume_value_label: Label = %VolumeValueLabel
 @onready var _mute_button: Button = %MuteButton
@@ -29,6 +31,8 @@ const CARD_SIDE_MARGIN: float = 12.0
 var _is_open: bool = false
 var _is_suspended: bool = false
 var _suppress_signals: bool = false
+var _shake_pointer_dragging: bool = false
+var _volume_pointer_dragging: bool = false
 var _reduced_flash: bool = false
 var _muted: bool = false
 var _turbo_unlocked: bool = false
@@ -46,11 +50,13 @@ func _ready() -> void:
 	if _close_button != null:
 		_close_button.pressed.connect(_on_close_pressed)
 	if _shake_slider != null:
+		_shake_slider.drag_started.connect(_on_shake_drag_started)
 		_shake_slider.value_changed.connect(_on_shake_value_changed)
 		_shake_slider.drag_ended.connect(_on_shake_drag_ended)
 	if _flash_button != null:
 		_flash_button.pressed.connect(_on_flash_pressed)
 	if _volume_slider != null:
+		_volume_slider.drag_started.connect(_on_volume_drag_started)
 		_volume_slider.value_changed.connect(_on_volume_value_changed)
 		_volume_slider.drag_ended.connect(_on_volume_drag_ended)
 	if _mute_button != null:
@@ -70,6 +76,8 @@ func open_overlay(suspended: bool = false) -> void:
 func close_overlay() -> void:
 	_is_open = false
 	_is_suspended = false
+	_shake_pointer_dragging = false
+	_volume_pointer_dragging = false
 	_release_overlay_focus()
 	if _overlay_root != null:
 		_overlay_root.visible = false
@@ -79,6 +87,9 @@ func set_suspended(suspended: bool) -> void:
 	if _is_suspended == suspended:
 		return
 	_is_suspended = suspended
+	if suspended:
+		_shake_pointer_dragging = false
+		_volume_pointer_dragging = false
 	_sync_visibility_and_focus()
 
 
@@ -119,20 +130,40 @@ func get_card_panel() -> PanelContainer:
 	return _card_panel
 
 
+func get_title_label() -> Label:
+	return _title_label
+
+
 func get_close_button() -> Button:
 	return _close_button
+
+
+func get_shake_label() -> Label:
+	return _shake_label
 
 
 func get_shake_slider() -> HSlider:
 	return _shake_slider
 
 
+func get_shake_value_label() -> Label:
+	return _shake_value_label
+
+
 func get_flash_button() -> Button:
 	return _flash_button
 
 
+func get_volume_label() -> Label:
+	return _volume_label
+
+
 func get_volume_slider() -> HSlider:
 	return _volume_slider
+
+
+func get_volume_value_label() -> Label:
+	return _volume_value_label
 
 
 func get_mute_button() -> Button:
@@ -171,8 +202,8 @@ func _layout_card() -> void:
 	var vp_w: float = _overlay_root.size.x
 	if vp_w <= 0.0:
 		return
-	var target_w: float = clampf(vp_w - CARD_SIDE_MARGIN * 2.0, MIN_CARD_WIDTH, MAX_CARD_WIDTH)
-	_card_panel.custom_minimum_size = Vector2(minf(target_w, maxf(0.0, vp_w - CARD_SIDE_MARGIN * 2.0)), 0.0)
+	var avail_w: float = maxf(0.0, vp_w - CARD_SIDE_MARGIN * 2.0)
+	_card_panel.custom_minimum_size = Vector2(minf(avail_w, MAX_CARD_WIDTH), 0.0)
 
 
 func _refresh_labels() -> void:
@@ -187,7 +218,8 @@ func _refresh_labels() -> void:
 	if _turbo_button != null:
 		_turbo_button.disabled = not _turbo_unlocked
 		if not _turbo_unlocked:
-			_turbo_button.text = "LOCKED (%d/3)" % mini(_strikes_fired, UpgradeCatalog.TURBO_UNLOCK_STRIKE_COUNT)
+			var req_strikes: int = UpgradeCatalog.TURBO_UNLOCK_STRIKE_COUNT
+			_turbo_button.text = "LOCKED (%d/%d)" % [mini(_strikes_fired, req_strikes), req_strikes]
 		else:
 			_turbo_button.text = "ON" if _turbo_enabled else "OFF"
 
@@ -198,14 +230,25 @@ func _on_close_pressed() -> void:
 	close_requested.emit()
 
 
+func _on_shake_drag_started() -> void:
+	if not _is_open or _is_suspended:
+		return
+	_shake_pointer_dragging = true
+
+
 func _on_shake_value_changed(new_value: float) -> void:
+	if not _is_open or _is_suspended:
+		return
 	_refresh_labels()
 	if _suppress_signals:
 		return
-	shake_scale_changed.emit(clampf(new_value, 0.0, 1.0), false)
+	shake_scale_changed.emit(clampf(new_value, 0.0, 1.0), not _shake_pointer_dragging)
 
 
 func _on_shake_drag_ended(value_changed: bool) -> void:
+	_shake_pointer_dragging = false
+	if not _is_open or _is_suspended:
+		return
 	if _suppress_signals or not value_changed or _shake_slider == null:
 		return
 	shake_scale_changed.emit(clampf(_shake_slider.value, 0.0, 1.0), true)
@@ -219,14 +262,25 @@ func _on_flash_pressed() -> void:
 	reduced_flash_toggled.emit(_reduced_flash)
 
 
+func _on_volume_drag_started() -> void:
+	if not _is_open or _is_suspended:
+		return
+	_volume_pointer_dragging = true
+
+
 func _on_volume_value_changed(new_value: float) -> void:
+	if not _is_open or _is_suspended:
+		return
 	_refresh_labels()
 	if _suppress_signals:
 		return
-	master_volume_changed.emit(clampf(new_value, 0.0, 1.0), false)
+	master_volume_changed.emit(clampf(new_value, 0.0, 1.0), not _volume_pointer_dragging)
 
 
 func _on_volume_drag_ended(value_changed: bool) -> void:
+	_volume_pointer_dragging = false
+	if not _is_open or _is_suspended:
+		return
 	if _suppress_signals or not value_changed or _volume_slider == null:
 		return
 	master_volume_changed.emit(clampf(_volume_slider.value, 0.0, 1.0), true)

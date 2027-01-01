@@ -167,12 +167,16 @@ func get_shake_scale() -> float:
 func set_reduced_flash(enabled: bool) -> void:
 	_reduced_flash = enabled
 	if _flash_remaining > 0.0:
-		var flash_ratio: float = clampf(_flash_remaining / FLASH_DURATION_SEC, 0.0, 1.0)
-		var flash_mult: float = REDUCED_FLASH_MULT if _reduced_flash else 1.0
-		_strike_flash_uniform = flash_ratio * flash_mult
-		if _impact_flash != null:
-			_impact_flash.modulate.a = flash_ratio * FLASH_PEAK_OVERLAY_ALPHA * flash_mult
+		_apply_flash_intensity(_flash_remaining / FLASH_DURATION_SEC)
 		_apply_shader_uniforms()
+
+
+func _apply_flash_intensity(flash_ratio: float) -> void:
+	var clamped_ratio: float = clampf(flash_ratio, 0.0, 1.0)
+	var flash_mult: float = REDUCED_FLASH_MULT if _reduced_flash else 1.0
+	_strike_flash_uniform = clamped_ratio * flash_mult
+	if _impact_flash != null:
+		_impact_flash.modulate.a = clamped_ratio * FLASH_PEAK_OVERLAY_ALPHA * flash_mult
 
 
 func is_reduced_flash() -> bool:
@@ -355,10 +359,7 @@ func _enter_beat(next_beat: Beat, sync_visuals: bool = true) -> void:
 				_beam_visual.visible = true
 				_beam_visual.modulate.a = 1.0
 			_flash_remaining = FLASH_DURATION_SEC
-			var flash_mult: float = REDUCED_FLASH_MULT if _reduced_flash else 1.0
-			_strike_flash_uniform = flash_mult
-			if _impact_flash != null:
-				_impact_flash.modulate.a = FLASH_PEAK_OVERLAY_ALPHA * flash_mult
+			_apply_flash_intensity(1.0)
 			_trauma = 0.85
 			trigger_hitstop(HITSTOP_DURATION_TURBO if _turbo_active else HITSTOP_DURATION_NORMAL)
 			if not _impact_committed:
@@ -412,11 +413,7 @@ func _advance_ambient(dt: float) -> void:
 func _update_flash_and_shake(dt: float) -> void:
 	if _flash_remaining > 0.0:
 		_flash_remaining = maxf(0.0, _flash_remaining - dt)
-		var flash_ratio: float = _flash_remaining / FLASH_DURATION_SEC
-		var flash_mult: float = REDUCED_FLASH_MULT if _reduced_flash else 1.0
-		_strike_flash_uniform = flash_ratio * flash_mult
-		if _impact_flash != null:
-			_impact_flash.modulate.a = flash_ratio * FLASH_PEAK_OVERLAY_ALPHA * flash_mult
+		_apply_flash_intensity(_flash_remaining / FLASH_DURATION_SEC)
 	elif _impact_flash != null and _impact_flash.modulate.a != 0.0:
 		_impact_flash.modulate.a = 0.0
 		_strike_flash_uniform = 0.0

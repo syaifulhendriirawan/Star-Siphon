@@ -61,7 +61,7 @@ vertical_alignment = 1
 unique_name_in_owner = true
 custom_minimum_size = Vector2(92, 38)
 layout_mode = 2
-theme_type_variation = &"SettingsCloseButton"
+theme_type_variation = &"SettingsActionButton"
 text = "CLOSE"
 
 [node name="ShakeRow" type="HBoxContainer" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox"]
@@ -177,4 +177,4 @@ custom_minimum_size = Vector2(156, 36)
 layout_mode = 2
 theme_type_variation = &"SettingsActionButton"
 disabled = true
-text = "LOCKED (0/3)"
+text = "LOCKED"

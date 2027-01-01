@@ -570,7 +570,10 @@ func _normalize_save_schema(data: Dictionary) -> Dictionary:
 	var raw_version: Variant = data.get("schema_version", SAVE_SCHEMA_VERSION)
 	if not _is_number(raw_version):
 		return {}
-	var schema_ver: int = int(raw_version)
+	var ver_f: float = float(raw_version)
+	if not is_finite(ver_f) or ver_f != floorf(ver_f):
+		return {}
+	var schema_ver: int = int(ver_f)
 	if schema_ver < 1 or schema_ver > SAVE_SCHEMA_VERSION:
 		return {}
 	return data

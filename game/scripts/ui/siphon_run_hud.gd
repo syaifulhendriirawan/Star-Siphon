@@ -44,6 +44,7 @@ const VENT_BUTTON_IDLE_MODULATE: Color = Color(0.72, 0.78, 0.86, 0.80)
 @onready var _pause_overlay: Control = %PauseOverlay
 
 var _is_paused: bool = false
+var _is_modal_blocked: bool = false
 var _in_station_mode: bool = false
 var _device_type: String = "desktop"
 var _last_shards_displayed: int = -1
@@ -85,6 +86,8 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _is_interaction_blocked():
+		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if touch.pressed:
@@ -100,6 +103,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _is_modal_blocked:
+		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if touch.pressed:
@@ -270,6 +275,19 @@ func set_paused_visible(paused: bool) -> void:
 	_sync_button_states()
 
 
+func set_modal_blocked(blocked: bool) -> void:
+	if _is_modal_blocked == blocked:
+		return
+	_is_modal_blocked = blocked
+	if blocked:
+		_clear_mobile_touch_states()
+	_sync_button_states()
+
+
+func _is_interaction_blocked() -> bool:
+	return _is_paused or _is_modal_blocked or _in_station_mode
+
+
 func get_hud_root() -> Control:
 	return _hud_root
 
@@ -371,7 +389,7 @@ func has_any_heat_override() -> bool:
 
 
 func _sync_button_states() -> void:
-	var run_buttons_disabled: bool = _is_paused or _in_station_mode
+	var run_buttons_disabled: bool = _is_interaction_blocked()
 	if _warp_button != null:
 		_warp_button.disabled = run_buttons_disabled
 		if run_buttons_disabled:
@@ -397,7 +415,7 @@ func _on_settings_pressed() -> void:
 
 
 func _on_boost_button_down() -> void:
-	if _device_type != "mobile" or _is_paused or _in_station_mode:
+	if _device_type != "mobile" or _is_interaction_blocked():
 		return
 	_boost_button_down = true
 	_sync_mobile_boost()
@@ -409,13 +427,13 @@ func _on_boost_button_up() -> void:
 
 
 func _on_vent_button_pressed() -> void:
-	if _device_type != "mobile" or _is_paused or _in_station_mode:
+	if _device_type != "mobile" or _is_interaction_blocked():
 		return
 	_emit_heat_vent_once()
 
 
 func _handle_mobile_button_touch_down(touch: InputEventScreenTouch) -> bool:
-	if _device_type != "mobile" or _is_paused or _in_station_mode:
+	if _device_type != "mobile" or _is_interaction_blocked():
 		return false
 	if _boost_button != null and _boost_button.is_visible_in_tree() and not _boost_button.disabled:
 		if _boost_button.get_global_rect().has_point(touch.position):
@@ -446,7 +464,7 @@ func _handle_mobile_button_touch_up(touch: InputEventScreenTouch) -> bool:
 		_vent_touch_indices.erase(touch.index)
 		_consumed_touch_indices.erase(touch.index)
 		_mark_input_handled()
-		if _device_type == "mobile" and not _is_paused and not _in_station_mode:
+		if _device_type == "mobile" and not _is_interaction_blocked():
 			if _vent_button != null and _vent_button.is_visible_in_tree() and not _vent_button.disabled:
 				if _vent_button.get_global_rect().has_point(touch.position):
 					_emit_heat_vent_once()
@@ -465,8 +483,7 @@ func _clear_mobile_touch_states() -> void:
 func _sync_mobile_boost() -> void:
 	var should_boost: bool = (
 		_device_type == "mobile"
-		and not _is_paused
-		and not _in_station_mode
+		and not _is_interaction_blocked()
 		and (not _boost_touch_indices.is_empty() or _boost_button_down)
 	)
 	if should_boost != _mobile_boost_emitted:

@@ -5,11 +5,12 @@ extends PlatformBridge
 ## swap this out behind PlatformServices without touching gameplay code.
 
 var save_path: String = "user://save.json"
+var _recovered_from_backup: bool = false
 
 
 func save_data(json_payload: String) -> bool:
-	if not _is_valid_json_dict(json_payload):
-		print("LocalPlatformBridge: refused to save non-object or invalid JSON payload")
+	if not _is_valid_save_envelope(json_payload):
+		print("LocalPlatformBridge: refused to save invalid save envelope payload")
 		return false
 	var tmp_path: String = save_path + ".tmp"
 	var bak_path: String = save_path + ".bak"
@@ -19,7 +20,7 @@ func save_data(json_payload: String) -> bool:
 
 	var tmp_file: FileAccess = FileAccess.open(tmp_path, FileAccess.WRITE)
 	if tmp_file == null:
-		push_error("LocalPlatformBridge: failed to open %s for writing (err=%d)" % [
+		push_warning("LocalPlatformBridge: failed to open %s for writing (err=%d)" % [
 			tmp_path,
 			FileAccess.get_open_error(),
 		])
@@ -30,46 +31,62 @@ func save_data(json_payload: String) -> bool:
 	tmp_file.close()
 	if not wrote_ok or write_err != OK:
 		_remove_if_exists(abs_tmp)
-		print("LocalPlatformBridge: failed writing %s (err=%d)" % [tmp_path, write_err])
+		push_warning("LocalPlatformBridge: failed writing %s (err=%d)" % [tmp_path, write_err])
 		return false
 
+	var rotated_to_backup: bool = false
 	if FileAccess.file_exists(save_path):
 		var existing_text: String = _read_file_text(save_path)
-		if _is_valid_json_dict(existing_text):
+		if _is_valid_save_envelope(existing_text):
 			var bak_err: Error = DirAccess.rename_absolute(abs_save, abs_bak)
 			if bak_err != OK:
 				_remove_if_exists(abs_tmp)
-				print("LocalPlatformBridge: failed rotating %s to backup (err=%d)" % [save_path, bak_err])
+				push_warning("LocalPlatformBridge: failed rotating %s to backup (err=%d)" % [save_path, bak_err])
 				return false
+			rotated_to_backup = true
 		else:
 			print("LocalPlatformBridge: primary %s invalid; preserving existing backup" % save_path)
 
 	var swap_err: Error = DirAccess.rename_absolute(abs_tmp, abs_save)
 	if swap_err != OK:
 		_remove_if_exists(abs_tmp)
-		print("LocalPlatformBridge: failed committing %s to %s (err=%d)" % [tmp_path, save_path, swap_err])
+		if rotated_to_backup and FileAccess.file_exists(abs_bak) and not FileAccess.file_exists(abs_save):
+			var rollback_err: Error = DirAccess.rename_absolute(abs_bak, abs_save)
+			if rollback_err != OK:
+				push_warning("LocalPlatformBridge: failed rolling back %s to %s (err=%d)" % [
+					bak_path,
+					save_path,
+					rollback_err,
+				])
+		push_warning("LocalPlatformBridge: failed committing %s to %s (err=%d)" % [tmp_path, save_path, swap_err])
 		return false
 	return true
 
 
 func load_data() -> String:
+	_recovered_from_backup = false
 	var candidates: Array[String] = [save_path, save_path + ".bak"]
 	for candidate: String in candidates:
 		if not FileAccess.file_exists(candidate):
 			continue
 		var text: String = _read_file_text(candidate)
-		if _is_valid_json_dict(text):
+		if _is_valid_save_envelope(text):
 			if candidate != save_path:
+				_recovered_from_backup = true
 				print("LocalPlatformBridge: recovered valid save from %s" % candidate)
 			return text
 		print("LocalPlatformBridge: ignoring invalid save file %s" % candidate)
 	return ""
 
 
+func did_recover_from_backup() -> bool:
+	return _recovered_from_backup
+
+
 func _read_file_text(path: String) -> String:
 	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
 	if file == null:
-		print("LocalPlatformBridge: failed to open %s for reading (err=%d)" % [
+		push_warning("LocalPlatformBridge: failed to open %s for reading (err=%d)" % [
 			path,
 			FileAccess.get_open_error(),
 		])
@@ -79,16 +96,32 @@ func _read_file_text(path: String) -> String:
 	return content
 
 
-func _is_valid_json_dict(payload: String) -> bool:
+func _is_valid_save_envelope(payload: String) -> bool:
 	if payload.strip_edges().is_empty():
 		return false
 	var parser := JSON.new()
-	return parser.parse(payload) == OK and parser.data is Dictionary
+	if parser.parse(payload) != OK or not (parser.data is Dictionary):
+		return false
+	var data: Dictionary = parser.data as Dictionary
+	if (
+		not data.has("schema_version")
+		or not (data.get("cycle", null) is Dictionary)
+		or not (data.get("permanent", null) is Dictionary)
+	):
+		return false
+	var raw_ver: Variant = data["schema_version"]
+	var ver_type: int = typeof(raw_ver)
+	if ver_type != TYPE_INT and ver_type != TYPE_FLOAT:
+		return false
+	var ver_f: float = float(raw_ver)
+	return is_finite(ver_f) and ver_f == floorf(ver_f) and int(ver_f) >= 1
 
 
 func _remove_if_exists(abs_path: String) -> void:
 	if FileAccess.file_exists(abs_path):
-		DirAccess.remove_absolute(abs_path)
+		var err: Error = DirAccess.remove_absolute(abs_path)
+		if err != OK:
+			push_warning("LocalPlatformBridge: failed removing %s (err=%d)" % [abs_path, err])
 
 
 func get_device_type() -> String:

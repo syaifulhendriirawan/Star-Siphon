@@ -63,6 +63,7 @@ var _ad_active: bool = false
 var _settings_open: bool = false
 var _settings_dirty: bool = false
 var _settings_previous_focus: Control = null
+var _save_blocked_newer_schema: bool = false
 var _services: PlatformServicesNode = null
 
 
@@ -107,6 +108,7 @@ func start_siphon_run(duration_override: float = -1.0) -> void:
 	_arena.start_run(duration_override)
 	_arena.set_paused(_is_gameplay_suspended())
 	_hud.set_paused_visible(_is_platform_or_ad_suspended())
+	_hud.set_modal_blocked(_is_gameplay_suspended())
 	if not _is_gameplay_suspended():
 		_notify_gameplay_start_if_needed()
 	_trigger_narrative_beat(NarrativeCatalog.BEAT_RUN_START)
@@ -165,7 +167,7 @@ func select_perk(perk_id: String) -> bool:
 	if bool(res["newly_discovered"]):
 		biome_discovered.emit(str(res["biome_id"]))
 		if _economy.discovered_biomes.size() == 1:
-			_trigger_narrative_beat(NarrativeCatalog.BEAT_FIRST_BIOME)
+			_trigger_narrative_beat(NarrativeCatalog.BEAT_FIRST_BIOME, true, false)
 	if _economy.pending_perk_drafts > 0:
 		_open_next_perk_draft(true)
 	else:
@@ -223,12 +225,15 @@ func trigger_blackout() -> bool:
 
 
 func save_progress() -> bool:
-	if _services == null:
+	if _services == null or _save_blocked_newer_schema:
 		return false
 	if not _pending_strike.is_empty() and not bool(_pending_strike.get("committed", false)):
 		return false
 	var payload: String = JSON.stringify(_economy.to_save_dict())
-	return _services.save_data(payload)
+	var saved_ok: bool = _services.save_data(payload)
+	if not saved_ok:
+		push_warning("GameSession: failed to persist progress via PlatformServices")
+	return saved_ok
 
 
 func export_save_snapshot() -> Dictionary:
@@ -310,7 +315,11 @@ func open_steam_page() -> bool:
 func import_save_snapshot(data: Dictionary) -> bool:
 	if not _economy.from_save_dict(data):
 		return false
+	_save_blocked_newer_schema = false
+	_settings_dirty = false
 	_apply_economy_modifiers()
+	if _settings_open:
+		_sync_settings_overlay_values()
 	if _arena != null:
 		_arena.set_nebula_depletion(_economy.nebula_depletion)
 	_sync_station_full_ui()
@@ -597,6 +606,14 @@ static func linear_volume_to_db(linear: float) -> float:
 	return maxf(-80.0, linear_to_db(clamped))
 
 
+func _commit_setting_change(changed: bool, persist: bool) -> void:
+	if persist and (changed or _settings_dirty):
+		_settings_dirty = false
+		save_progress()
+	elif changed:
+		_settings_dirty = true
+
+
 func set_shake_scale(scale_value: float, persist: bool = true) -> void:
 	var clamped: float = clampf(scale_value, 0.0, 1.0)
 	var changed: bool = not is_equal_approx(_economy.settings_shake_scale, clamped)
@@ -605,11 +622,7 @@ func set_shake_scale(scale_value: float, persist: bool = true) -> void:
 		_arena.set_shake_scale(clamped)
 	if _station_hub != null:
 		_station_hub.set_accessibility(clamped, _economy.settings_reduced_flash)
-	if persist and changed:
-		_settings_dirty = false
-		save_progress()
-	elif changed:
-		_settings_dirty = true
+	_commit_setting_change(changed, persist)
 
 
 func set_reduced_flash(enabled: bool, persist: bool = true) -> void:
@@ -619,11 +632,7 @@ func set_reduced_flash(enabled: bool, persist: bool = true) -> void:
 		_arena.set_reduced_flash(enabled)
 	if _station_hub != null:
 		_station_hub.set_accessibility(_economy.settings_shake_scale, enabled)
-	if persist and changed:
-		_settings_dirty = false
-		save_progress()
-	elif changed:
-		_settings_dirty = true
+	_commit_setting_change(changed, persist)
 
 
 func set_master_volume(volume: float, persist: bool = true) -> void:
@@ -631,27 +640,20 @@ func set_master_volume(volume: float, persist: bool = true) -> void:
 	var changed: bool = not is_equal_approx(_economy.settings_master_volume, clamped)
 	_economy.settings_master_volume = clamped
 	_sync_audio_mute()
-	if persist and changed:
-		_settings_dirty = false
-		save_progress()
-	elif changed:
-		_settings_dirty = true
+	_commit_setting_change(changed, persist)
 
 
 func set_muted(muted: bool, persist: bool = true) -> void:
 	var changed: bool = _economy.settings_muted != muted
 	_economy.settings_muted = muted
 	_sync_audio_mute()
-	if persist and changed:
-		_settings_dirty = false
-		save_progress()
-	elif changed:
-		_settings_dirty = true
+	_commit_setting_change(changed, persist)
 
 
 func is_audio_suppressed() -> bool:
 	return (
-		_ad_active
+		_platform_paused
+		or _ad_active
 		or _economy.settings_muted
 		or _economy.settings_master_volume <= 0.0001
 		or (_services != null and not _services.is_audio_enabled())
@@ -675,8 +677,6 @@ func _is_run_launch_blocked() -> bool:
 
 
 func _is_toast_blocked_by_modal() -> bool:
-	if _settings_open:
-		return true
 	if _state in [State.PERK_DRAFT, State.BLACKOUT, State.ACT1_COMPLETE]:
 		return true
 	if _state == State.ORBITAL_STRIKE and (
@@ -741,12 +741,25 @@ func _load_progress_from_platform() -> bool:
 		return false
 	var parser := JSON.new()
 	if parser.parse(raw) != OK or not (parser.data is Dictionary):
+		if _looks_like_newer_schema_payload(raw):
+			_save_blocked_newer_schema = true
 		print("GameSession: ignoring invalid persisted save payload")
 		return false
 	if not import_save_snapshot(parser.data as Dictionary):
+		_save_blocked_newer_schema = true
 		print("GameSession: refused incompatible persisted save schema")
 		return false
 	return true
+
+
+func _looks_like_newer_schema_payload(raw: String) -> bool:
+	var regex := RegEx.new()
+	if regex.compile("\"schema_version\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?)") != OK:
+		return false
+	var found: RegExMatch = regex.search(raw)
+	if found == null:
+		return false
+	return float(found.get_string(1)) > float(EconomyState.SAVE_SCHEMA_VERSION)
 
 
 func _sync_device_type() -> void:
@@ -974,7 +987,7 @@ func _commit_orbital_strike(
 	if newly_completed_act1:
 		act1_completed.emit()
 	if _economy.strikes_fired_count == 1:
-		_trigger_narrative_beat(NarrativeCatalog.BEAT_FIRST_STRIKE)
+		_trigger_narrative_beat(NarrativeCatalog.BEAT_FIRST_STRIKE, true, false)
 	orbital_strike_completed.emit(
 		energy_spent,
 		_economy.planet_restoration,
@@ -1034,7 +1047,7 @@ func _open_act1_complete() -> void:
 	_set_state(State.ACT1_COMPLETE)
 	if _narrative_toast != null:
 		_narrative_toast.hide_toast()
-	_trigger_narrative_beat(NarrativeCatalog.BEAT_ACT1_COMPLETE, false)
+	_trigger_narrative_beat(NarrativeCatalog.BEAT_ACT1_COMPLETE, false, false)
 	_sync_station_economy_ui()
 	if _station_hub != null:
 		_station_hub.open_act1_complete(
@@ -1047,11 +1060,12 @@ func _open_act1_complete() -> void:
 		)
 
 
-func _trigger_narrative_beat(beat_id: String, show_toast: bool = true) -> bool:
+func _trigger_narrative_beat(beat_id: String, show_toast: bool = true, persist_now: bool = true) -> bool:
 	if not _economy.mark_narrative_seen(beat_id):
 		return false
 	var line_text: String = NarrativeCatalog.get_line(beat_id)
-	save_progress()
+	if persist_now:
+		save_progress()
 	narrative_beat_triggered.emit(beat_id, line_text)
 	if not show_toast or _narrative_toast == null:
 		return true
@@ -1060,6 +1074,7 @@ func _trigger_narrative_beat(beat_id: String, show_toast: bool = true) -> bool:
 		_narrative_toast.hide_toast()
 		return true
 	_narrative_toast.set_layout_context(_state != State.SIPHON_RUN)
+	_narrative_toast.set_temporarily_hidden(_settings_open)
 	_narrative_toast.show_beat(beat_id, line_text, _is_gameplay_suspended())
 	return true
 
@@ -1069,7 +1084,9 @@ func _sync_toast_modal_visibility() -> void:
 		return
 	if _is_toast_blocked_by_modal():
 		_narrative_toast.hide_toast()
-	elif _state == State.STATION_HUB or _state == State.SIPHON_RUN:
+		return
+	_narrative_toast.set_temporarily_hidden(_settings_open)
+	if not _settings_open and (_state == State.STATION_HUB or _state == State.SIPHON_RUN):
 		_flush_deferred_toast()
 
 
@@ -1207,7 +1224,8 @@ func _on_platform_pause_changed(paused: bool) -> void:
 	var was_suspended: bool = _is_gameplay_suspended()
 	_platform_paused = paused
 	if paused and _state != State.TITLE:
-		save_progress()
+		if save_progress():
+			_settings_dirty = false
 	_sync_suspension_state(was_suspended)
 
 
@@ -1286,6 +1304,7 @@ func _sync_suspension_state(was_suspended: bool) -> void:
 	if _narrative_toast != null:
 		_narrative_toast.set_paused(suspended)
 	_hud.set_paused_visible(portal_suspended)
+	_hud.set_modal_blocked(suspended)
 	if _settings_overlay != null:
 		_settings_overlay.set_suspended(portal_suspended)
 	if _state == State.SIPHON_RUN and suspended != was_suspended:

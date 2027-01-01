@@ -33,6 +33,10 @@ func load_data() -> String:
 	return ""
 
 
+func did_recover_from_backup() -> bool:
+	return false
+
+
 func show_interstitial() -> bool:
 	return false
 

@@ -396,7 +396,7 @@ layout_mode = 2
 theme_type_variation = &"StationCompactButton"
 disabled = true
 toggle_mode = true
-text = "TURBO (0/3)"
+text = "TURBO"
 
 [node name="BottomSpacer" type="Control" parent="StationRoot/BottomMargin/BottomBar"]
 layout_mode = 2

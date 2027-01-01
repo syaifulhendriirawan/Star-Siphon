@@ -273,7 +273,7 @@ func test_platform_bridge_local_save_roundtrip() -> bool:
 	local_bridge.save_path = temp_save_path
 	local_bridge.init()
 	assert_eq(local_bridge.load_data(), "", "local_load_missing_returns_empty")
-	var payload := '{"star_shards":15}'
+	var payload := '{"schema_version":1,"cycle":{"star_shards":15},"permanent":{}}'
 	assert_true(local_bridge.save_data(payload), "local_save_writes_file")
 	assert_eq(local_bridge.load_data(), payload, "local_load_reads_saved_payload")
 
@@ -305,12 +305,14 @@ func test_local_platform_bridge_atomic_and_backup_recovery() -> bool:
 	local_bridge.save_path = base_path
 	local_bridge.init()
 
-	var payload_a := '{"schema_version":1,"v":1}'
-	var payload_b := '{"schema_version":1,"v":2}'
-	var payload_c := '{"schema_version":1,"v":3}'
+	var payload_a := '{"schema_version":1,"cycle":{"v":1},"permanent":{}}'
+	var payload_b := '{"schema_version":1,"cycle":{"v":2},"permanent":{}}'
+	var payload_c := '{"schema_version":1,"cycle":{"v":3},"permanent":{}}'
+	var payload_d := '{"schema_version":1,"cycle":{"v":4},"permanent":{}}'
 
 	assert_true(local_bridge.save_data(payload_a), "atomic_save_a_ok")
 	assert_eq(local_bridge.load_data(), payload_a, "atomic_load_a_ok")
+	assert_false(local_bridge.did_recover_from_backup(), "atomic_load_a_no_recovery")
 	assert_false(FileAccess.file_exists(tmp_path), "atomic_save_a_cleans_tmp")
 
 	# Saving B rotates valid A into .bak.
@@ -320,32 +322,53 @@ func test_local_platform_bridge_atomic_and_backup_recovery() -> bool:
 	assert_eq(FileAccess.get_file_as_string(bak_path), payload_a, "atomic_bak_holds_payload_a")
 	assert_false(FileAccess.file_exists(tmp_path), "atomic_save_b_cleans_tmp")
 
-	# Corrupt primary falls back cleanly to .bak.
+	# Saving valid C rotates valid B into .bak (valid A -> B -> C overwrite).
+	assert_true(local_bridge.save_data(payload_c), "atomic_save_c_ok")
+	assert_eq(local_bridge.load_data(), payload_c, "atomic_load_c_ok")
+	assert_eq(FileAccess.get_file_as_string(bak_path), payload_b, "atomic_bak_overwritten_with_payload_b")
+	assert_false(FileAccess.file_exists(tmp_path), "atomic_save_c_cleans_tmp")
+
+	# Corrupt primary (truncated JSON) falls back cleanly to .bak and flags recovery.
 	var corrupt_file := FileAccess.open(base_path, FileAccess.WRITE)
 	assert_not_null(corrupt_file, "atomic_corrupt_writer_opens")
 	if corrupt_file != null:
 		corrupt_file.store_string('{"schema_version":1,"br')
 		corrupt_file.close()
-	assert_eq(local_bridge.load_data(), payload_a, "atomic_corrupt_primary_falls_back_to_bak")
+	assert_eq(local_bridge.load_data(), payload_b, "atomic_corrupt_primary_falls_back_to_bak")
+	assert_true(local_bridge.did_recover_from_backup(), "atomic_corrupt_primary_sets_recovery_flag")
 
-	# Saving C while primary is corrupt MUST NOT overwrite good .bak with corrupt primary.
-	assert_true(local_bridge.save_data(payload_c), "atomic_save_c_after_corrupt_ok")
-	assert_eq(local_bridge.load_data(), payload_c, "atomic_load_c_ok")
-	assert_eq(FileAccess.get_file_as_string(bak_path), payload_a, "atomic_corrupt_primary_preserves_good_bak")
+	# Garbage dict `{}` missing required envelope keys also falls back to .bak and never rotates over valid .bak.
+	var empty_dict_file := FileAccess.open(base_path, FileAccess.WRITE)
+	assert_not_null(empty_dict_file, "atomic_empty_dict_writer_opens")
+	if empty_dict_file != null:
+		empty_dict_file.store_string('{}')
+		empty_dict_file.close()
+	assert_eq(local_bridge.load_data(), payload_b, "atomic_empty_dict_falls_back_to_bak")
+	assert_true(local_bridge.did_recover_from_backup(), "atomic_empty_dict_sets_recovery_flag")
 
-	# Reject non-dict / invalid JSON payloads without clobbering primary or .bak.
+	# Saving D while primary is invalid envelope `{}` MUST NOT overwrite good .bak.
+	assert_true(local_bridge.save_data(payload_d), "atomic_save_d_after_corrupt_ok")
+	assert_eq(local_bridge.load_data(), payload_d, "atomic_load_d_ok")
+	assert_false(local_bridge.did_recover_from_backup(), "atomic_load_d_clears_recovery_flag")
+	assert_eq(FileAccess.get_file_as_string(bak_path), payload_b, "atomic_corrupt_primary_preserves_good_bak")
+
+	# Reject non-dict / invalid JSON / incomplete envelope payloads without clobbering primary or .bak.
 	assert_false(local_bridge.save_data('{"broken":'), "atomic_rejects_invalid_json_payload")
 	assert_false(local_bridge.save_data('[1,2,3]'), "atomic_rejects_array_json_payload")
-	assert_eq(local_bridge.load_data(), payload_c, "atomic_rejected_save_keeps_primary")
-	assert_eq(FileAccess.get_file_as_string(bak_path), payload_a, "atomic_rejected_save_keeps_bak")
+	assert_false(local_bridge.save_data('{}'), "atomic_rejects_empty_dict_envelope")
+	assert_false(local_bridge.save_data('{"schema_version":1.5,"cycle":{},"permanent":{}}'), "atomic_rejects_fractional_schema")
+	assert_eq(local_bridge.load_data(), payload_d, "atomic_rejected_save_keeps_primary")
+	assert_eq(FileAccess.get_file_as_string(bak_path), payload_b, "atomic_rejected_save_keeps_bak")
 
-	# Corrupt both primary and .bak -> returns empty string safely.
+	# Corrupt both primary and .bak -> returns empty string safely without recovery flag.
 	for p: String in [base_path, bak_path]:
 		var bad := FileAccess.open(p, FileAccess.WRITE)
+		assert_not_null(bad, "atomic_both_corrupt_writer_opens_%s" % p.get_file())
 		if bad != null:
 			bad.store_string("not-json")
 			bad.close()
 	assert_eq(local_bridge.load_data(), "", "atomic_both_corrupt_returns_empty")
+	assert_false(local_bridge.did_recover_from_backup(), "atomic_both_corrupt_clears_recovery_flag")
 
 	_remove_user_file_if_exists(base_path)
 	_remove_user_file_if_exists(bak_path)
@@ -1460,6 +1483,24 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			fake.simulate_pause(false)
 			await process_frame
 
+			# Verify SettingsOverlay over SIPHON_RUN (desktop & mobile): hidden PauseOverlay, disabled HUD buttons,
+			# bounds/fonts/copy, and same-row non-overlap checks.
+			var run_settings_overlay: SettingsOverlay = session.get_settings_overlay()
+			assert_not_null(run_settings_overlay, "layout_run_settings_overlay_present_%s" % tag)
+			if run_settings_overlay != null:
+				assert_true(session.open_settings(), "layout_run_settings_opens_%s" % tag)
+				await process_frame
+				var run_pause_overlay := hud_root.get_node_or_null("%PauseOverlay") as Control
+				assert_false(run_pause_overlay != null and run_pause_overlay.visible, "layout_run_settings_hides_pause_banner_%s" % tag)
+				assert_true(hud.get_warp_button().disabled, "layout_run_settings_disables_warp_%s" % tag)
+				assert_true(hud.get_settings_button().disabled, "layout_run_settings_disables_set_%s" % tag)
+				if device_mode == "mobile":
+					assert_true(hud.get_boost_button().disabled, "layout_run_settings_disables_boost_%s" % tag)
+					assert_true(hud.get_vent_button().disabled, "layout_run_settings_disables_vent_%s" % tag)
+				_assert_settings_overlay_layout(run_settings_overlay, screen, "run_%s" % tag)
+				assert_true(session.close_settings(), "layout_run_settings_closes_%s" % tag)
+				await process_frame
+
 			# Enter StationHub.
 			session.request_manual_warp()
 			await process_frame
@@ -1820,35 +1861,13 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				"resume_station_restores_launch_focus_%s" % tag
 			)
 
-			# Verify SettingsOverlay bounds, fonts, copy, and PauseOverlay precedence at every size & device mode.
+			# Verify SettingsOverlay bounds, fonts, copy, same-row non-overlap, and PauseOverlay precedence at every size & device mode.
 			var settings_overlay: SettingsOverlay = session.get_settings_overlay()
 			assert_not_null(settings_overlay, "layout_settings_overlay_present_%s" % tag)
 			if settings_overlay != null:
 				assert_true(session.open_settings(), "layout_settings_opens_%s" % tag)
 				await process_frame
-				var s_root: Control = settings_overlay.get_overlay_root()
-				var s_card: PanelContainer = settings_overlay.get_card_panel()
-				assert_true(settings_overlay.is_overlay_visible(), "layout_settings_visible_%s" % tag)
-				assert_true(
-					_check_visible_controls_in_rect(s_card, screen, "settings_card_%s" % tag),
-					"layout_settings_card_within_viewport_%s" % tag
-				)
-				assert_true(
-					_check_visible_font_sizes_ge(s_root, 18.0, "settings_fonts_%s" % tag),
-					"layout_settings_fonts_ge_18_%s" % tag
-				)
-				assert_eq(_has_clean_visible_copy(s_root), 0, "layout_settings_clean_copy_%s" % tag)
-				var s_shake_r: Rect2 = settings_overlay.get_shake_slider().get_global_rect()
-				var s_vol_r: Rect2 = settings_overlay.get_volume_slider().get_global_rect()
-				var s_flash_r: Rect2 = settings_overlay.get_flash_button().get_global_rect()
-				var s_mute_r: Rect2 = settings_overlay.get_mute_button().get_global_rect()
-				var s_turbo_r: Rect2 = settings_overlay.get_turbo_button().get_global_rect()
-				var s_close_r: Rect2 = settings_overlay.get_close_button().get_global_rect()
-				assert_false(s_close_r.intersects(s_shake_r), "layout_settings_close_shake_no_overlap_%s" % tag)
-				assert_false(s_shake_r.intersects(s_flash_r), "layout_settings_shake_flash_no_overlap_%s" % tag)
-				assert_false(s_flash_r.intersects(s_vol_r), "layout_settings_flash_vol_no_overlap_%s" % tag)
-				assert_false(s_vol_r.intersects(s_mute_r), "layout_settings_vol_mute_no_overlap_%s" % tag)
-				assert_false(s_mute_r.intersects(s_turbo_r), "layout_settings_mute_turbo_no_overlap_%s" % tag)
+				_assert_settings_overlay_layout(settings_overlay, screen, tag)
 				fake.simulate_pause(true)
 				await process_frame
 				assert_false(settings_overlay.is_overlay_visible(), "layout_settings_yields_to_pause_%s" % tag)
@@ -1865,6 +1884,36 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 		await _unmount_viewport_session(vp)
 
 	return true
+
+
+func _assert_settings_overlay_layout(settings_overlay: SettingsOverlay, screen: Rect2, tag: String) -> void:
+	var s_root: Control = settings_overlay.get_overlay_root()
+	var s_card: PanelContainer = settings_overlay.get_card_panel()
+	assert_true(settings_overlay.is_overlay_visible(), "layout_settings_visible_%s" % tag)
+	assert_true(
+		_check_visible_controls_in_rect(s_card, screen, "settings_card_%s" % tag),
+		"layout_settings_card_within_viewport_%s" % tag
+	)
+	assert_true(
+		_check_visible_font_sizes_ge(s_root, 18.0, "settings_fonts_%s" % tag),
+		"layout_settings_fonts_ge_18_%s" % tag
+	)
+	assert_eq(_has_clean_visible_copy(s_root), 0, "layout_settings_clean_copy_%s" % tag)
+	var s_title_r: Rect2 = settings_overlay.get_title_label().get_global_rect()
+	var s_close_r: Rect2 = settings_overlay.get_close_button().get_global_rect()
+	var s_shake_lbl_r: Rect2 = settings_overlay.get_shake_label().get_global_rect()
+	var s_shake_r: Rect2 = settings_overlay.get_shake_slider().get_global_rect()
+	var s_shake_val_r: Rect2 = settings_overlay.get_shake_value_label().get_global_rect()
+	var s_vol_lbl_r: Rect2 = settings_overlay.get_volume_label().get_global_rect()
+	var s_vol_r: Rect2 = settings_overlay.get_volume_slider().get_global_rect()
+	var s_vol_val_r: Rect2 = settings_overlay.get_volume_value_label().get_global_rect()
+	assert_false(s_title_r.intersects(s_close_r), "layout_settings_title_close_no_overlap_%s" % tag)
+	assert_false(s_shake_lbl_r.intersects(s_shake_r), "layout_settings_shake_lbl_slider_no_overlap_%s" % tag)
+	assert_false(s_shake_r.intersects(s_shake_val_r), "layout_settings_shake_slider_val_no_overlap_%s" % tag)
+	assert_false(s_shake_lbl_r.intersects(s_shake_val_r), "layout_settings_shake_lbl_val_no_overlap_%s" % tag)
+	assert_false(s_vol_lbl_r.intersects(s_vol_r), "layout_settings_vol_lbl_slider_no_overlap_%s" % tag)
+	assert_false(s_vol_r.intersects(s_vol_val_r), "layout_settings_vol_slider_val_no_overlap_%s" % tag)
+	assert_false(s_vol_lbl_r.intersects(s_vol_val_r), "layout_settings_vol_lbl_val_no_overlap_%s" % tag)
 
 
 func test_no_dead_connections_and_architecture_boundaries() -> bool:
@@ -4321,21 +4370,42 @@ func test_economy_settings_schema_validation_and_turbo_sync() -> bool:
 	newer["schema_version"] = 99
 	assert_false(loaded.from_save_dict(newer), "newer_schema_version_refused")
 	assert_eq(loaded.legacy_points, 11, "refused_newer_schema_preserves_state")
+
+	for bad_ver_val: Variant in [NAN, INF, -INF, 1.5, 0, -1]:
+		var bad_ver_dict: Dictionary = parsed.duplicate(true)
+		bad_ver_dict["schema_version"] = bad_ver_val
+		assert_false(loaded.from_save_dict(bad_ver_dict), "non_finite_or_fractional_schema_refused_%s" % str(bad_ver_val))
+		assert_eq(loaded.legacy_points, 11, "refused_bad_schema_preserves_state_%s" % str(bad_ver_val))
+
+	var float_one_dict: Dictionary = parsed.duplicate(true)
+	float_one_dict["schema_version"] = 1.0
+	assert_true(loaded.from_save_dict(float_one_dict), "float_integer_schema_1_0_accepted")
 	return true
 
 
 func test_session_boot_load_resume_and_safe_autosave() -> bool:
 	var default_user_save := "user://save.json"
 	var existed_before: bool = FileAccess.file_exists(default_user_save)
+	var bytes_before: PackedByteArray = FileAccess.get_file_as_bytes(default_user_save) if existed_before else PackedByteArray()
 
 	# 1. Empty save -> instant Run 1; corrupt JSON / newer schema -> instant Run 1 without errors.
-	for bad_payload: String in ["", '{"broken":', '{"schema_version":99,"cycle":{},"permanent":{}}']:
+	# Newer-version payloads (valid JSON or truncated envelope) MUST NOT be overwritten on boot or run finish!
+	for bad_payload: String in ["", '{"broken":', '{"schema_version":99,"cycle":{},"permanent":{}}', '{"schema_version":99,"cy']:
 		var bad_fake := FakePlatformBridge.new()
 		bad_fake.stored_data = bad_payload
 		var bad_session: GameSession = await _mount_session(bad_fake)
 		assert_not_null(bad_session, "boot_bad_session_mounts")
 		if bad_session != null:
 			assert_eq(bad_session.get_state(), GameSession.State.SIPHON_RUN, "boot_empty_or_bad_starts_run_1")
+			if bad_payload.contains('"schema_version":99'):
+				assert_eq(bad_fake.stored_data, bad_payload, "newer_schema_boot_does_not_overwrite_save")
+				assert_eq(bad_fake.saved_payloads.size(), 0, "newer_schema_boot_issues_zero_saves")
+				assert_false(bad_session.save_progress(), "newer_schema_save_progress_returns_false")
+				bad_session.get_arena().add_star_shards(20)
+				bad_session.request_manual_warp()
+				await process_frame
+				assert_eq(bad_fake.stored_data, bad_payload, "newer_schema_run_complete_preserves_save_bytes")
+				assert_eq(bad_fake.saved_payloads.size(), 0, "newer_schema_run_complete_issues_zero_saves")
 		await _unmount_main_session(bad_session)
 
 	# 2. Settings-only save still boots directly into instant Run 1 (no station strand).
@@ -4501,9 +4571,11 @@ func test_session_boot_load_resume_and_safe_autosave() -> bool:
 		await process_frame
 	await _unmount_main_session(session_d)
 
-	# Portal/fake mode MUST NOT create user://save.json.
-	if not existed_before:
-		assert_false(FileAccess.file_exists(default_user_save), "fake_bridge_never_writes_user_save")
+	# Portal/fake mode MUST NOT create or modify user://save.json.
+	var existed_after: bool = FileAccess.file_exists(default_user_save)
+	var bytes_after: PackedByteArray = FileAccess.get_file_as_bytes(default_user_save) if existed_after else PackedByteArray()
+	assert_eq(existed_after, existed_before, "fake_bridge_never_writes_user_save_exists")
+	assert_eq(bytes_after, bytes_before, "fake_bridge_never_writes_user_save")
 	return true
 
 
@@ -4574,8 +4646,7 @@ func test_accessibility_settings_live_effects_and_audio_bus() -> bool:
 	assert_true(rig.reduced_flash, "rig_receives_reduced_flash")
 	var existing_crystal: StarCrystal = arena.get_first_crystal()
 	assert_not_null(existing_crystal, "access_existing_crystal_present")
-	if existing_crystal != null:
-		assert_true(existing_crystal.reduced_flash, "live_crystal_receives_reduced_flash")
+	assert_true(existing_crystal != null and existing_crystal.reduced_flash, "live_crystal_receives_reduced_flash")
 	var spawned_crystal: StarCrystal = arena.spawn_crystal_at(Vector2(180.0, 0.0), 40.0, 3)
 	assert_true(spawned_crystal.reduced_flash, "new_crystal_inherits_reduced_flash")
 
@@ -4621,6 +4692,11 @@ func test_accessibility_settings_live_effects_and_audio_bus() -> bool:
 		assert_true(session.is_audio_suppressed(), "ad_active_suppresses_audio")
 		fake.simulate_ad_state("closed", "rewarded")
 		assert_false(session.is_audio_suppressed(), "ad_close_restores_audio")
+		fake.simulate_pause(true)
+		assert_true(session.is_audio_suppressed(), "platform_pause_suppresses_audio")
+		assert_true(AudioServer.is_bus_mute(0), "platform_pause_mutes_bus_0")
+		fake.simulate_pause(false)
+		assert_false(session.is_audio_suppressed(), "platform_resume_restores_audio")
 
 		# Persist=true triggers save_progress().
 		var saves_before: int = fake.saved_payloads.size()
@@ -4666,11 +4742,33 @@ func test_settings_overlay_ui_zero_esc_pause_and_turbo_sync() -> bool:
 	assert_not_null(station.get_settings_button(), "station_has_settings_button")
 
 	# Mobile touch on HUD SettingsButton opens Settings without steering MiningRig,
-	# pauses timer, stops gameplay, hides NarrativeToast, and MUST NOT show PAUSED portal banner!
+	# pauses timer, stops gameplay, hides NarrativeToast without resetting its remaining time,
+	# and MUST NOT show PAUSED portal banner!
 	assert_true(toast.is_toast_visible(), "toast_visible_before_settings_open")
+	toast.step_timer(1.25)
+	var toast_beat_before_settings: String = toast.get_active_beat_id()
 	var stop_before: int = fake.gameplay_stop_count
 	var start_before: int = fake.gameplay_start_count
 	var pause_overlay := hud.get_hud_root().get_node_or_null("%PauseOverlay") as Control
+	# Start holding mobile Boost BEFORE opening Settings, then verify opening Settings clears it immediately
+	# and disables HUD buttons without showing PauseOverlay.
+	var boost_events: Array[bool] = []
+	var vent_count: Array[int] = [0]
+	var boost_spy: Callable = func(held: bool) -> void: boost_events.append(held)
+	var vent_spy: Callable = func() -> void: vent_count[0] += 1
+	hud.boost_held_changed.connect(boost_spy)
+	hud.heat_vent_requested.connect(vent_spy)
+	var boost_center: Vector2 = hud.get_boost_button().get_global_rect().get_center()
+	var vent_center: Vector2 = hud.get_vent_button().get_global_rect().get_center()
+	var boost_hold := InputEventScreenTouch.new()
+	boost_hold.index = 2
+	boost_hold.pressed = true
+	boost_hold.position = boost_center
+	vp.push_input(boost_hold)
+	await physics_frame
+	assert_true(boost_events.size() > 0 and boost_events[boost_events.size() - 1], "mobile_boost_active_before_settings")
+	boost_events.clear()
+
 	var pos_before_touch: Vector2 = rig.global_position
 	var set_btn_center: Vector2 = hud.get_settings_button().get_global_rect().get_center()
 	var touch_down := InputEventScreenTouch.new()
@@ -4691,7 +4789,50 @@ func test_settings_overlay_ui_zero_esc_pause_and_turbo_sync() -> bool:
 	assert_true(session.is_settings_open(), "hud_set_opens_settings")
 	assert_true(overlay.is_overlay_visible(), "settings_overlay_visible_when_open")
 	assert_false(toast.is_toast_visible(), "settings_hides_narrative_toast")
+	var toast_remaining_at_open: float = toast.get_remaining_sec()
+	assert_gt(toast_remaining_at_open, 0.5, "toast_has_remaining_time_while_settings_open")
+	assert_lt(toast_remaining_at_open, NarrativeToast.DISPLAY_DURATION_SEC - 1.0, "toast_remaining_not_reset_on_open")
+	toast.step_timer(2.0)
+	assert_true(is_equal_approx(toast.get_remaining_sec(), toast_remaining_at_open), "toast_timer_frozen_while_settings_open")
 	assert_false(pause_overlay.visible, "settings_does_not_show_portal_paused_banner")
+	assert_true(boost_events.has(false) and not boost_events.has(true), "settings_open_clears_held_mobile_boost")
+	assert_true(hud.get_warp_button().disabled, "settings_disables_hud_warp_button")
+	assert_true(hud.get_settings_button().disabled, "settings_disables_hud_settings_button")
+	assert_true(hud.get_boost_button().disabled, "settings_disables_hud_boost_button")
+	assert_true(hud.get_vent_button().disabled, "settings_disables_hud_vent_button")
+	# Touching inside BoostButton and VentButton rects while Settings is open must NOT fire boost/vent
+	# and must NOT be swallowed before Layer 11 SettingsOverlay.
+	boost_events.clear()
+	vent_count[0] = 0
+	var overlay_center := overlay.get_overlay_root().get_node_or_null("CenterWrap") as Control
+	var overlay_hits: Array[Vector2] = []
+	var overlay_spy: Callable = func(ev: InputEvent) -> void:
+		if ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed:
+			overlay_hits.append((ev as InputEventScreenTouch).position)
+		elif ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			overlay_hits.append((ev as InputEventMouseButton).position)
+	assert_not_null(overlay_center, "settings_center_wrap_present")
+	if overlay_center != null:
+		overlay_center.gui_input.connect(overlay_spy)
+	for probe_pos: Vector2 in [boost_center, vent_center]:
+		var p_down := InputEventScreenTouch.new()
+		p_down.index = 3
+		p_down.pressed = true
+		p_down.position = probe_pos
+		vp.push_input(p_down)
+		var p_up := InputEventScreenTouch.new()
+		p_up.index = 3
+		p_up.pressed = false
+		p_up.position = probe_pos
+		vp.push_input(p_up)
+	await process_frame
+	assert_eq(boost_events.size(), 0, "settings_blocks_boost_touch_emissions")
+	assert_eq(vent_count[0], 0, "settings_blocks_vent_touch_emissions")
+	assert_eq(overlay_hits.size(), 2, "settings_overlay_receives_touches_over_boost_and_vent")
+	if overlay_center != null:
+		overlay_center.gui_input.disconnect(overlay_spy)
+	hud.boost_held_changed.disconnect(boost_spy)
+	hud.heat_vent_requested.disconnect(vent_spy)
 	assert_eq(fake.gameplay_stop_count, stop_before + 1, "settings_open_in_run_notifies_gameplay_stop")
 	var time_before_open: float = arena.get_time_remaining()
 	for _i: int in range(6):
@@ -4702,12 +4843,27 @@ func test_settings_overlay_ui_zero_esc_pause_and_turbo_sync() -> bool:
 	assert_true(overlay.get_turbo_button().disabled, "settings_turbo_locked_before_3_strikes")
 	assert_true(overlay.get_turbo_button().text.contains("0/3"), "settings_turbo_shows_0_of_3")
 
-	# Exercise live UI controls inside SettingsOverlay.
-	var saves_before_ui: int = fake.saved_payloads.size()
+	# Exercise live UI controls inside SettingsOverlay:
+	# 1) Keyboard/gamepad slider adjustment (no drag_started) persists immediately.
+	var saves_before_kbd: int = fake.saved_payloads.size()
+	overlay.get_shake_slider().value = 0.45
+	await process_frame
+	assert_true(is_equal_approx(session.get_economy_state().settings_shake_scale, 0.45), "ui_kbd_shake_updates_economy")
+	assert_eq(fake.saved_payloads.size(), saves_before_kbd + 1, "ui_kbd_shake_persists_immediately")
+
+	# 2) Pointer drag (drag_started -> value_changed -> drag_ended(true)) batches save to drag_ended(true).
+	var saves_before_drag: int = fake.saved_payloads.size()
+	overlay.get_shake_slider().drag_started.emit()
 	overlay.get_shake_slider().value = 0.25
+	assert_eq(fake.saved_payloads.size(), saves_before_drag, "ui_pointer_drag_defers_save_mid_drag")
 	overlay.get_shake_slider().drag_ended.emit(true)
+	assert_eq(fake.saved_payloads.size(), saves_before_drag + 1, "ui_pointer_drag_saves_on_drag_ended")
+
+	var saves_before_ui: int = fake.saved_payloads.size()
 	overlay.get_flash_button().pressed.emit()
+	overlay.get_volume_slider().drag_started.emit()
 	overlay.get_volume_slider().value = 0.5
+	assert_eq(fake.saved_payloads.size(), saves_before_ui + 1, "ui_vol_drag_defers_save_mid_drag")
 	overlay.get_volume_slider().drag_ended.emit(true)
 	overlay.get_mute_button().pressed.emit()
 	await process_frame
@@ -4717,17 +4873,38 @@ func test_settings_overlay_ui_zero_esc_pause_and_turbo_sync() -> bool:
 	assert_true(session.get_economy_state().settings_muted, "ui_mute_button_mutes")
 	assert_gt(float(fake.saved_payloads.size()), float(saves_before_ui), "ui_settings_changes_persist")
 
-	# Platform pause takes precedence over SettingsOverlay, then returns cleanly to Settings!
+	# 3) Leave volume dirty mid-drag, then trigger platform pause:
+	# pause flushes save AND clears _settings_dirty; sliders ignore edits while suspended!
+	var saves_before_dirty_pause: int = fake.saved_payloads.size()
+	overlay.get_volume_slider().drag_started.emit()
+	overlay.get_volume_slider().value = 0.35
+	assert_eq(fake.saved_payloads.size(), saves_before_dirty_pause, "ui_dirty_vol_drag_not_saved_yet")
 	fake.simulate_pause(true)
 	await process_frame
+	assert_eq(fake.saved_payloads.size(), saves_before_dirty_pause + 1, "pause_flushes_dirty_settings_once")
 	assert_true(pause_overlay.visible, "platform_pause_shows_pause_overlay_over_settings")
 	assert_false(overlay.is_overlay_visible(), "platform_pause_hides_settings_overlay_temporarily")
 	assert_true(session.is_settings_open(), "platform_pause_keeps_settings_open_flag")
+	overlay.get_shake_slider().value = 0.9
+	overlay.get_shake_slider().drag_ended.emit(true)
+	overlay.get_volume_slider().value = 0.95
+	overlay.get_volume_slider().drag_ended.emit(true)
+	assert_true(is_equal_approx(session.get_economy_state().settings_shake_scale, 0.25), "suspended_shake_slider_ignored")
+	assert_true(is_equal_approx(session.get_economy_state().settings_master_volume, 0.35), "suspended_volume_slider_ignored")
 	fake.simulate_pause(false)
 	await process_frame
 	assert_false(pause_overlay.visible, "platform_resume_hides_pause_overlay")
 	assert_true(overlay.is_overlay_visible(), "platform_resume_restores_settings_overlay")
 	assert_eq(arena.get_time_remaining(), time_before_open, "platform_resume_still_paused_by_settings")
+
+	# 4) import_save_snapshot while SettingsOverlay is open syncs slider/toggle controls immediately.
+	var snap_open: Dictionary = session.export_save_snapshot()
+	snap_open["permanent"]["settings"]["shake_scale"] = 0.25
+	snap_open["permanent"]["settings"]["master_volume"] = 0.70
+	snap_open["permanent"]["settings"]["muted"] = false
+	assert_true(session.import_save_snapshot(snap_open), "import_while_settings_open_succeeds")
+	assert_true(is_equal_approx(overlay.get_volume_slider().value, 0.70), "import_syncs_open_volume_slider")
+	assert_eq(overlay.get_mute_button().text, "ON", "import_syncs_open_mute_button")
 
 	# Ad open/close takes precedence over SettingsOverlay identically!
 	fake.simulate_ad_state("opened", "rewarded")
@@ -4737,11 +4914,23 @@ func test_settings_overlay_ui_zero_esc_pause_and_turbo_sync() -> bool:
 	await process_frame
 	assert_true(overlay.is_overlay_visible(), "ad_close_restores_settings_overlay")
 
-	# Close via UI CLOSE button -> resumes run timer & gameplay_start!
+	# Close via UI CLOSE button -> resumes run timer, NarrativeToast remaining time & gameplay_start,
+	# and does NOT perform a redundant save after pause already flushed dirty settings!
+	var saves_before_close: int = fake.saved_payloads.size()
 	overlay.get_close_button().pressed.emit()
 	await process_frame
 	assert_false(session.is_settings_open(), "close_button_closes_settings")
 	assert_false(overlay.is_overlay_visible(), "close_button_hides_overlay")
+	assert_eq(fake.saved_payloads.size(), saves_before_close, "close_does_not_redundant_save_after_pause_flush")
+	assert_true(toast.is_toast_visible(), "settings_close_resumes_active_toast")
+	assert_eq(toast.get_active_beat_id(), toast_beat_before_settings, "settings_close_preserves_toast_beat")
+	assert_le(toast.get_remaining_sec(), toast_remaining_at_open + 0.001, "settings_close_did_not_reset_toast_remaining")
+	assert_gt(toast.get_remaining_sec(), toast_remaining_at_open - 0.5, "settings_close_resumes_toast_remaining")
+	# Closed sliders must ignore stray programmatic changes.
+	overlay.get_shake_slider().value = 0.85
+	overlay.get_volume_slider().value = 0.15
+	assert_true(is_equal_approx(session.get_economy_state().settings_shake_scale, 0.25), "closed_shake_slider_ignored")
+	assert_true(is_equal_approx(session.get_economy_state().settings_master_volume, 0.70), "closed_volume_slider_ignored")
 	assert_eq(fake.gameplay_start_count, start_before + 1, "settings_close_in_run_notifies_gameplay_start")
 	for _i: int in range(4):
 		await physics_frame
@@ -6756,10 +6945,15 @@ func test_ion_aurora_cooling_combo_expiry_cap_and_chain_combo() -> bool:
 	var fx_layer: Node = arena.get_node_or_null("EffectsLayer")
 	assert_not_null(fx_layer, "ia_oc_effects_layer_present")
 	var paused_fx_count: int = 0
-	for child: Node in fx_layer.get_children():
-		if child is TimedArenaEffect:
-			paused_fx_count += 1
-			assert_true((child as TimedArenaEffect).is_paused(), "finish_run_pauses_active_fx_%s" % child.name)
+	var unpaused_fx_count: int = 0
+	if fx_layer != null:
+		for child: Node in fx_layer.get_children():
+			if child is TimedArenaEffect:
+				if (child as TimedArenaEffect).is_paused():
+					paused_fx_count += 1
+				else:
+					unpaused_fx_count += 1
+	assert_eq(unpaused_fx_count, 0, "finish_run_pauses_all_active_fx")
 	assert_ge(paused_fx_count, 2, "finish_run_checked_both_fx")
 
 	await _unmount_main_session(session)

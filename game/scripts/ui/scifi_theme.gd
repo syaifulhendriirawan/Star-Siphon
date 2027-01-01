@@ -100,26 +100,10 @@ static func build_hud_theme() -> ThemeBundle:
 	theme.set_stylebox("pressed", "Button", btn_pressed)
 	theme.set_stylebox("disabled", "Button", btn_disabled)
 
-	var station_btn_normal := btn_normal.duplicate() as StyleBoxFlat
-	station_btn_normal.content_margin_left = 8.0
-	station_btn_normal.content_margin_right = 8.0
-	station_btn_normal.content_margin_top = 6.0
-	station_btn_normal.content_margin_bottom = 6.0
-	var station_btn_hover := btn_hover.duplicate() as StyleBoxFlat
-	station_btn_hover.content_margin_left = 8.0
-	station_btn_hover.content_margin_right = 8.0
-	station_btn_hover.content_margin_top = 6.0
-	station_btn_hover.content_margin_bottom = 6.0
-	var station_btn_pressed := btn_pressed.duplicate() as StyleBoxFlat
-	station_btn_pressed.content_margin_left = 8.0
-	station_btn_pressed.content_margin_right = 8.0
-	station_btn_pressed.content_margin_top = 6.0
-	station_btn_pressed.content_margin_bottom = 6.0
-	var station_btn_disabled := btn_disabled.duplicate() as StyleBoxFlat
-	station_btn_disabled.content_margin_left = 8.0
-	station_btn_disabled.content_margin_right = 8.0
-	station_btn_disabled.content_margin_top = 6.0
-	station_btn_disabled.content_margin_bottom = 6.0
+	var station_btn_normal := _make_station_btn_style(btn_normal)
+	var station_btn_hover := _make_station_btn_style(btn_hover)
+	var station_btn_pressed := _make_station_btn_style(btn_pressed)
+	var station_btn_disabled := _make_station_btn_style(btn_disabled)
 	theme.set_stylebox("normal", "StationCompactButton", station_btn_normal)
 	theme.set_stylebox("hover", "StationCompactButton", station_btn_hover)
 	theme.set_stylebox("focus", "StationCompactButton", station_btn_hover)
@@ -141,6 +125,15 @@ static func build_hud_theme() -> ThemeBundle:
 		heat_overheat_fill
 	)
 	return _cached_bundle
+
+
+static func _make_station_btn_style(base: StyleBoxFlat) -> StyleBoxFlat:
+	var copy := base.duplicate() as StyleBoxFlat
+	copy.content_margin_left = 8.0
+	copy.content_margin_right = 8.0
+	copy.content_margin_top = 6.0
+	copy.content_margin_bottom = 6.0
+	return copy
 
 
 static func _register_station_drawer_variations(theme: Theme, btn_disabled: StyleBoxFlat) -> void:
@@ -508,14 +501,6 @@ static func _register_station_drawer_variations(theme: Theme, btn_disabled: Styl
 	theme.set_stylebox("focus", "SettingsActionButton", settings_btn_hover)
 	theme.set_stylebox("pressed", "SettingsActionButton", tab_active)
 	theme.set_stylebox("disabled", "SettingsActionButton", compact_disabled)
-
-	theme.set_type_variation(&"SettingsCloseButton", &"Button")
-	theme.set_font_size("font_size", "SettingsCloseButton", 18)
-	theme.set_stylebox("normal", "SettingsCloseButton", settings_btn_normal)
-	theme.set_stylebox("hover", "SettingsCloseButton", settings_btn_hover)
-	theme.set_stylebox("focus", "SettingsCloseButton", settings_btn_hover)
-	theme.set_stylebox("pressed", "SettingsCloseButton", tab_active)
-	theme.set_stylebox("disabled", "SettingsCloseButton", compact_disabled)
 
 	var slider_track := StyleBoxFlat.new()
 	slider_track.bg_color = Color(0.08, 0.14, 0.24, 0.96)

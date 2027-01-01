@@ -861,7 +861,8 @@ func _update_strikes_ui() -> void:
 		_strikes_label.text = "STRIKES: %d" % _strikes_fired
 	if _turbo_toggle_button != null:
 		if not _turbo_unlocked:
-			_turbo_toggle_button.text = "TURBO (%d/3)" % mini(_strikes_fired, 3)
+			var req_strikes: int = UpgradeCatalog.TURBO_UNLOCK_STRIKE_COUNT
+			_turbo_toggle_button.text = "TURBO (%d/%d)" % [mini(_strikes_fired, req_strikes), req_strikes]
 		elif _turbo_enabled:
 			_turbo_toggle_button.text = "TURBO: ON"
 		else:
