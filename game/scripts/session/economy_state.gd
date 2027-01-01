@@ -6,6 +6,11 @@ extends RefCounted
 
 const SAVE_SCHEMA_VERSION: int = 1
 const MAX_PENDING_PERK_DRAFTS: int = 10
+const DEFAULT_SHAKE_SCALE: float = 1.0
+const DEFAULT_REDUCED_FLASH: bool = false
+const DEFAULT_MASTER_VOLUME: float = 1.0
+const DEFAULT_MUTED: bool = false
+const DEFAULT_TURBO_STRIKE: bool = false
 
 # --- Cycle State (reset on Blackout) ---
 var quota_index: int = 1
@@ -34,6 +39,11 @@ var discovered_biomes: Array[String] = []
 var best_restoration_pct: float = 0.0
 var act1_completed: bool = false
 var seen_narrative_beats: Array[String] = []
+var settings_shake_scale: float = DEFAULT_SHAKE_SCALE
+var settings_reduced_flash: bool = DEFAULT_REDUCED_FLASH
+var settings_master_volume: float = DEFAULT_MASTER_VOLUME
+var settings_muted: bool = DEFAULT_MUTED
+var settings_turbo_strike: bool = DEFAULT_TURBO_STRIKE
 
 var _perk_rng := RandomNumberGenerator.new()
 
@@ -357,6 +367,31 @@ func reset_cycle_for_blackout() -> void:
 	pending_act1_is_repeat = false
 
 
+func has_station_progress() -> bool:
+	if (
+		aether_energy > 0
+		or quota_paid > 0
+		or quota_index > 1
+		or runs_remaining < UpgradeCatalog.RUNS_PER_QUOTA
+		or strikes_fired_count > 0
+		or legacy_points > 0
+		or not discovered_biomes.is_empty()
+		or not active_perks.is_empty()
+		or act1_completed
+		or endless_mode
+		or pending_perk_drafts > 0
+		or pending_act1_complete
+	):
+		return true
+	for id: String in UpgradeCatalog.BASE_AETHER_IDS:
+		if int(base_upgrade_levels.get(id, 0)) > 0:
+			return true
+	for id: String in UpgradeCatalog.LEGACY_IDS:
+		if int(legacy_upgrade_levels.get(id, 0)) > 0:
+			return true
+	return false
+
+
 func to_save_dict() -> Dictionary:
 	var base_copy: Dictionary = {}
 	for id: String in UpgradeCatalog.BASE_AETHER_IDS:
@@ -394,19 +429,23 @@ func to_save_dict() -> Dictionary:
 			"best_restoration_pct": best_restoration_pct,
 			"act1_completed": act1_completed,
 			"seen_narrative_beats": seen_narrative_beats.duplicate(),
+			"settings": {
+				"shake_scale": clampf(settings_shake_scale, 0.0, 1.0),
+				"reduced_flash": settings_reduced_flash,
+				"master_volume": clampf(settings_master_volume, 0.0, 1.0),
+				"muted": settings_muted,
+				"turbo_strike": settings_turbo_strike,
+			},
 		},
 	}
 
 
 func from_save_dict(data: Dictionary) -> bool:
-	var raw_version: Variant = data.get("schema_version", SAVE_SCHEMA_VERSION)
-	if not _is_number(raw_version):
+	var normalized: Dictionary = _normalize_save_schema(data)
+	if normalized.is_empty():
 		return false
-	var schema_ver: int = int(raw_version)
-	if schema_ver < 1 or schema_ver > SAVE_SCHEMA_VERSION:
-		return false
-	var raw_cycle: Variant = data.get("cycle", null)
-	var raw_permanent: Variant = data.get("permanent", null)
+	var raw_cycle: Variant = normalized.get("cycle", null)
+	var raw_permanent: Variant = normalized.get("permanent", null)
 	if not (raw_cycle is Dictionary) or not (raw_permanent is Dictionary):
 		return false
 
@@ -428,9 +467,13 @@ func from_save_dict(data: Dictionary) -> bool:
 	if pending_perk_drafts == 0 or not _has_valid_draft_options():
 		current_draft_options.clear()
 	_read_perk_rng_state(cycle)
+	_load_settings(permanent, cycle)
 	strikes_fired_count = maxi(0, _read_int(cycle, "strikes_fired_count", 0))
 	turbo_strike_unlocked = _read_bool(cycle, "turbo_strike_unlocked", strikes_fired_count >= UpgradeCatalog.TURBO_UNLOCK_STRIKE_COUNT)
-	turbo_strike_enabled = turbo_strike_unlocked and _read_bool(cycle, "turbo_strike_enabled", false)
+	var cycle_turbo_default: bool = settings_turbo_strike
+	if cycle.has("turbo_strike_enabled"):
+		cycle_turbo_default = _read_bool(cycle, "turbo_strike_enabled", settings_turbo_strike)
+	turbo_strike_enabled = turbo_strike_unlocked and cycle_turbo_default
 	planet_restoration = clampf(_read_float(cycle, "planet_restoration", 0.0), 0.0, 1.0)
 	nebula_depletion = clampf(_read_float(cycle, "nebula_depletion", 0.0), 0.0, 1.0)
 	endless_mode = _read_bool(cycle, "endless_mode", false)
@@ -521,6 +564,40 @@ func _step_quota_credit(
 		sim_paid = next_paid
 		sim_target = next_target
 	return steps
+
+
+func _normalize_save_schema(data: Dictionary) -> Dictionary:
+	var raw_version: Variant = data.get("schema_version", SAVE_SCHEMA_VERSION)
+	if not _is_number(raw_version):
+		return {}
+	var ver_f: float = float(raw_version)
+	if not is_finite(ver_f) or ver_f != floorf(ver_f):
+		return {}
+	var schema_ver: int = int(ver_f)
+	if schema_ver < 1 or schema_ver > SAVE_SCHEMA_VERSION:
+		return {}
+	return data
+
+
+func _load_settings(permanent: Dictionary, cycle: Dictionary) -> void:
+	var fallback_turbo: bool = _read_bool(cycle, "turbo_strike_enabled", DEFAULT_TURBO_STRIKE)
+	var raw_settings: Variant = permanent.get("settings", null)
+	if not (raw_settings is Dictionary):
+		settings_shake_scale = DEFAULT_SHAKE_SCALE
+		settings_reduced_flash = DEFAULT_REDUCED_FLASH
+		settings_master_volume = DEFAULT_MASTER_VOLUME
+		settings_muted = DEFAULT_MUTED
+		settings_turbo_strike = fallback_turbo
+		return
+	var settings: Dictionary = raw_settings as Dictionary
+	settings_shake_scale = clampf(_read_float(settings, "shake_scale", DEFAULT_SHAKE_SCALE), 0.0, 1.0)
+	settings_reduced_flash = _read_bool(settings, "reduced_flash", DEFAULT_REDUCED_FLASH)
+	settings_master_volume = clampf(_read_float(settings, "master_volume", DEFAULT_MASTER_VOLUME), 0.0, 1.0)
+	settings_muted = _read_bool(settings, "muted", DEFAULT_MUTED)
+	if settings.has("turbo_strike"):
+		settings_turbo_strike = _read_bool(settings, "turbo_strike", DEFAULT_TURBO_STRIKE)
+	else:
+		settings_turbo_strike = fallback_turbo
 
 
 func _load_clamped_levels(raw: Variant, ids: Array[String], target: Dictionary[String, int]) -> void:

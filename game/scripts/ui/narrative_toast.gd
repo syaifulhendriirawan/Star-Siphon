@@ -21,6 +21,7 @@ const MAX_TOAST_WIDTH: float = 380.0
 var _active_beat_id: String = ""
 var _remaining_sec: float = 0.0
 var _is_paused: bool = false
+var _temporarily_hidden: bool = false
 var _in_station: bool = false
 
 
@@ -54,7 +55,7 @@ func show_beat(beat_id: String, line_text: String, paused: bool = false) -> void
 	if _line_label != null:
 		_line_label.text = line_text
 	if _panel != null:
-		_panel.visible = true
+		_panel.visible = not _temporarily_hidden
 	_enforce_ignore_recursive(_toast_root)
 	_layout_toast()
 
@@ -62,8 +63,17 @@ func show_beat(beat_id: String, line_text: String, paused: bool = false) -> void
 func hide_toast() -> void:
 	_active_beat_id = ""
 	_remaining_sec = 0.0
+	_temporarily_hidden = false
 	if _panel != null:
 		_panel.visible = false
+
+
+func set_temporarily_hidden(hidden: bool) -> void:
+	if _temporarily_hidden == hidden:
+		return
+	_temporarily_hidden = hidden
+	if _panel != null:
+		_panel.visible = (not hidden) and (not _active_beat_id.is_empty()) and (_remaining_sec > 0.0)
 
 
 func set_paused(paused: bool) -> void:

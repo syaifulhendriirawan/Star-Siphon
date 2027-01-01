@@ -1,0 +1,180 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/settings_overlay.gd" id="1_settings"]
+
+[node name="SettingsOverlay" type="CanvasLayer"]
+layer = 11
+script = ExtResource("1_settings")
+
+[node name="OverlayRoot" type="Control" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="Backdrop" type="ColorRect" parent="OverlayRoot"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+color = Color(0.02, 0.04, 0.09, 0.72)
+
+[node name="CenterWrap" type="CenterContainer" parent="OverlayRoot"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="CardPanel" type="PanelContainer" parent="OverlayRoot/CenterWrap"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(420, 0)
+layout_mode = 2
+mouse_filter = 0
+theme_type_variation = &"SettingsCardPanel"
+
+[node name="CardVBox" type="VBoxContainer" parent="OverlayRoot/CenterWrap/CardPanel"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="TitleRow" type="HBoxContainer" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TitleLabel" type="Label" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/TitleRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"SettingsTitleLabel"
+text = "SETTINGS"
+vertical_alignment = 1
+
+[node name="CloseButton" type="Button" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/TitleRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(92, 38)
+layout_mode = 2
+theme_type_variation = &"SettingsActionButton"
+text = "CLOSE"
+
+[node name="ShakeRow" type="HBoxContainer" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="ShakeLabel" type="Label" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/ShakeRow"]
+custom_minimum_size = Vector2(150, 0)
+layout_mode = 2
+theme_type_variation = &"SettingsRowLabel"
+text = "SCREEN SHAKE"
+vertical_alignment = 1
+
+[node name="ShakeSlider" type="HSlider" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/ShakeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(140, 28)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+max_value = 1.0
+step = 0.05
+value = 1.0
+
+[node name="ShakeValueLabel" type="Label" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/ShakeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(58, 0)
+layout_mode = 2
+theme_type_variation = &"SettingsValueLabel"
+text = "100%"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="FlashRow" type="HBoxContainer" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="FlashLabel" type="Label" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/FlashRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"SettingsRowLabel"
+text = "REDUCED FLASH"
+vertical_alignment = 1
+
+[node name="FlashButton" type="Button" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/FlashRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(128, 36)
+layout_mode = 2
+theme_type_variation = &"SettingsActionButton"
+text = "OFF"
+
+[node name="VolumeRow" type="HBoxContainer" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="VolumeLabel" type="Label" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/VolumeRow"]
+custom_minimum_size = Vector2(150, 0)
+layout_mode = 2
+theme_type_variation = &"SettingsRowLabel"
+text = "VOLUME"
+vertical_alignment = 1
+
+[node name="VolumeSlider" type="HSlider" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/VolumeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(140, 28)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+max_value = 1.0
+step = 0.05
+value = 1.0
+
+[node name="VolumeValueLabel" type="Label" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/VolumeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(58, 0)
+layout_mode = 2
+theme_type_variation = &"SettingsValueLabel"
+text = "100%"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="MuteRow" type="HBoxContainer" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="MuteLabel" type="Label" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/MuteRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"SettingsRowLabel"
+text = "AUDIO"
+vertical_alignment = 1
+
+[node name="MuteButton" type="Button" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/MuteRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(128, 36)
+layout_mode = 2
+theme_type_variation = &"SettingsActionButton"
+text = "ON"
+
+[node name="TurboRow" type="HBoxContainer" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="TurboLabel" type="Label" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/TurboRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"SettingsRowLabel"
+text = "TURBO STRIKE"
+vertical_alignment = 1
+
+[node name="TurboButton" type="Button" parent="OverlayRoot/CenterWrap/CardPanel/CardVBox/TurboRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(156, 36)
+layout_mode = 2
+theme_type_variation = &"SettingsActionButton"
+disabled = true
+text = "LOCKED"

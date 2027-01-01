@@ -371,19 +371,19 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 0
 mouse_filter = 2
-theme_override_constants/margin_left = 16
+theme_override_constants/margin_left = 8
 theme_override_constants/margin_top = 4
-theme_override_constants/margin_right = 16
+theme_override_constants/margin_right = 8
 theme_override_constants/margin_bottom = 10
 
 [node name="BottomBar" type="HBoxContainer" parent="StationRoot/BottomMargin"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="UpgradesButton" type="Button" parent="StationRoot/BottomMargin/BottomBar"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(128, 50)
+custom_minimum_size = Vector2(116, 46)
 layout_mode = 2
 theme_type_variation = &"StationCompactButton"
 toggle_mode = true
@@ -391,12 +391,12 @@ text = "UPGRADES"
 
 [node name="TurboToggleButton" type="Button" parent="StationRoot/BottomMargin/BottomBar"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(142, 50)
+custom_minimum_size = Vector2(134, 46)
 layout_mode = 2
 theme_type_variation = &"StationCompactButton"
 disabled = true
 toggle_mode = true
-text = "TURBO (0/3)"
+text = "TURBO"
 
 [node name="BottomSpacer" type="Control" parent="StationRoot/BottomMargin/BottomBar"]
 layout_mode = 2
@@ -405,7 +405,7 @@ mouse_filter = 2
 
 [node name="FireBeamButton" type="Button" parent="StationRoot/BottomMargin/BottomBar"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(204, 50)
+custom_minimum_size = Vector2(190, 46)
 layout_mode = 2
 theme_type_variation = &"StationCompactButton"
 disabled = true
@@ -430,7 +430,14 @@ show_percentage = false
 
 [node name="LaunchRunButton" type="Button" parent="StationRoot/BottomMargin/BottomBar"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(150, 50)
+custom_minimum_size = Vector2(136, 46)
 layout_mode = 2
 theme_type_variation = &"StationCompactButton"
 text = "SIPHON RUN"
+
+[node name="SettingsButton" type="Button" parent="StationRoot/BottomMargin/BottomBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(68, 46)
+layout_mode = 2
+theme_type_variation = &"StationCompactButton"
+text = "SET"

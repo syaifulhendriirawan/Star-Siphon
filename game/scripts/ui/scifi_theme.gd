@@ -100,6 +100,16 @@ static func build_hud_theme() -> ThemeBundle:
 	theme.set_stylebox("pressed", "Button", btn_pressed)
 	theme.set_stylebox("disabled", "Button", btn_disabled)
 
+	var station_btn_normal := _make_station_btn_style(btn_normal)
+	var station_btn_hover := _make_station_btn_style(btn_hover)
+	var station_btn_pressed := _make_station_btn_style(btn_pressed)
+	var station_btn_disabled := _make_station_btn_style(btn_disabled)
+	theme.set_stylebox("normal", "StationCompactButton", station_btn_normal)
+	theme.set_stylebox("hover", "StationCompactButton", station_btn_hover)
+	theme.set_stylebox("focus", "StationCompactButton", station_btn_hover)
+	theme.set_stylebox("pressed", "StationCompactButton", station_btn_pressed)
+	theme.set_stylebox("disabled", "StationCompactButton", station_btn_disabled)
+
 	theme.set_color("font_color", "Button", Color(0.94, 0.99, 1.0, 1.0))
 	theme.set_color("font_hover_color", "Button", Color(1.0, 1.0, 1.0, 1.0))
 	theme.set_color("font_disabled_color", "Button", Color(0.58, 0.66, 0.74, 0.85))
@@ -115,6 +125,15 @@ static func build_hud_theme() -> ThemeBundle:
 		heat_overheat_fill
 	)
 	return _cached_bundle
+
+
+static func _make_station_btn_style(base: StyleBoxFlat) -> StyleBoxFlat:
+	var copy := base.duplicate() as StyleBoxFlat
+	copy.content_margin_left = 8.0
+	copy.content_margin_right = 8.0
+	copy.content_margin_top = 6.0
+	copy.content_margin_bottom = 6.0
+	return copy
 
 
 static func _register_station_drawer_variations(theme: Theme, btn_disabled: StyleBoxFlat) -> void:
@@ -437,3 +456,64 @@ static func _register_station_drawer_variations(theme: Theme, btn_disabled: Styl
 	theme.set_stylebox("focus", "Act1ActionButton", act1_btn_hover)
 	theme.set_stylebox("pressed", "Act1ActionButton", tab_active)
 	theme.set_stylebox("disabled", "Act1ActionButton", compact_disabled)
+
+	# --- Accessibility Settings Overlay variations (Layer 11, all fonts >= 18px) ---
+	var settings_card := StyleBoxFlat.new()
+	settings_card.bg_color = Color(0.04, 0.08, 0.16, 0.97)
+	settings_card.border_color = Color(0.34, 0.88, 1.0, 0.90)
+	settings_card.set_border_width_all(2)
+	settings_card.set_corner_radius_all(8)
+	settings_card.content_margin_left = 16.0
+	settings_card.content_margin_right = 16.0
+	settings_card.content_margin_top = 12.0
+	settings_card.content_margin_bottom = 12.0
+	theme.set_type_variation(&"SettingsCardPanel", &"PanelContainer")
+	theme.set_stylebox("panel", "SettingsCardPanel", settings_card)
+
+	theme.set_type_variation(&"SettingsTitleLabel", &"Label")
+	theme.set_font_size("font_size", "SettingsTitleLabel", 22)
+	theme.set_color("font_color", "SettingsTitleLabel", Color(0.84, 0.98, 1.0, 1.0))
+
+	theme.set_type_variation(&"SettingsRowLabel", &"Label")
+	theme.set_font_size("font_size", "SettingsRowLabel", 18)
+	theme.set_color("font_color", "SettingsRowLabel", Color(0.88, 0.95, 1.0, 1.0))
+
+	theme.set_type_variation(&"SettingsValueLabel", &"Label")
+	theme.set_font_size("font_size", "SettingsValueLabel", 18)
+	theme.set_color("font_color", "SettingsValueLabel", AETHER_TEXT)
+
+	var settings_btn_normal := blackout_btn_normal.duplicate() as StyleBoxFlat
+	settings_btn_normal.border_color = Color(0.35, 0.86, 1.0, 0.85)
+	settings_btn_normal.content_margin_left = 10.0
+	settings_btn_normal.content_margin_right = 10.0
+	settings_btn_normal.content_margin_top = 4.0
+	settings_btn_normal.content_margin_bottom = 4.0
+	var settings_btn_hover := blackout_btn_hover.duplicate() as StyleBoxFlat
+	settings_btn_hover.border_color = Color(0.72, 0.99, 1.0, 1.0)
+	settings_btn_hover.content_margin_left = 10.0
+	settings_btn_hover.content_margin_right = 10.0
+	settings_btn_hover.content_margin_top = 4.0
+	settings_btn_hover.content_margin_bottom = 4.0
+	theme.set_type_variation(&"SettingsActionButton", &"Button")
+	theme.set_font_size("font_size", "SettingsActionButton", 18)
+	theme.set_stylebox("normal", "SettingsActionButton", settings_btn_normal)
+	theme.set_stylebox("hover", "SettingsActionButton", settings_btn_hover)
+	theme.set_stylebox("focus", "SettingsActionButton", settings_btn_hover)
+	theme.set_stylebox("pressed", "SettingsActionButton", tab_active)
+	theme.set_stylebox("disabled", "SettingsActionButton", compact_disabled)
+
+	var slider_track := StyleBoxFlat.new()
+	slider_track.bg_color = Color(0.08, 0.14, 0.24, 0.96)
+	slider_track.border_color = Color(0.24, 0.44, 0.60, 0.72)
+	slider_track.set_border_width_all(1)
+	slider_track.set_corner_radius_all(4)
+	slider_track.content_margin_top = 4.0
+	slider_track.content_margin_bottom = 4.0
+	var slider_fill := StyleBoxFlat.new()
+	slider_fill.bg_color = Color(0.28, 0.86, 1.0, 0.95)
+	slider_fill.set_corner_radius_all(4)
+	var slider_fill_hi := slider_fill.duplicate() as StyleBoxFlat
+	slider_fill_hi.bg_color = Color(0.56, 0.96, 1.0, 1.0)
+	theme.set_stylebox("slider", "HSlider", slider_track)
+	theme.set_stylebox("grabber_area", "HSlider", slider_fill)
+	theme.set_stylebox("grabber_area_highlight", "HSlider", slider_fill_hi)

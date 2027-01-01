@@ -30,6 +30,7 @@ const HITSTOP_DURATION_TURBO: float = 0.025
 const HITSTOP_SLOW_SCALE: float = 0.05
 const FLASH_DURATION_SEC: float = 0.034
 const FLASH_PEAK_OVERLAY_ALPHA: float = 0.55
+const REDUCED_FLASH_MULT: float = 0.20
 const SHAKE_POS_AMPLITUDE: float = 14.0
 const SHAKE_ROT_AMPLITUDE: float = 0.025
 const VACUUM_DUCK_GAIN: float = 0.08
@@ -71,6 +72,8 @@ var _strike_wave_progress: float = 0.0
 var _strike_flash_uniform: float = 0.0
 var _crystal_forest_active: float = 0.0
 var _ion_aurora_active: float = 0.0
+var _shake_scale: float = 1.0
+var _reduced_flash: bool = false
 
 var _last_tick_usec: int = 0
 var _hitstop_until_usec: int = 0
@@ -148,6 +151,36 @@ func set_biome_visuals(crystal_forest: float, ion_aurora: float) -> void:
 	_crystal_forest_active = clampf(crystal_forest, 0.0, 1.0)
 	_ion_aurora_active = clampf(ion_aurora, 0.0, 1.0)
 	_apply_shader_uniforms()
+
+
+func set_shake_scale(scale_value: float) -> void:
+	_shake_scale = clampf(scale_value, 0.0, 1.0)
+	if _shake_scale <= 0.0 and _world_pivot != null:
+		_world_pivot.position = Vector2.ZERO
+		_world_pivot.rotation = 0.0
+
+
+func get_shake_scale() -> float:
+	return _shake_scale
+
+
+func set_reduced_flash(enabled: bool) -> void:
+	_reduced_flash = enabled
+	if _flash_remaining > 0.0:
+		_apply_flash_intensity(_flash_remaining / FLASH_DURATION_SEC)
+		_apply_shader_uniforms()
+
+
+func _apply_flash_intensity(flash_ratio: float) -> void:
+	var clamped_ratio: float = clampf(flash_ratio, 0.0, 1.0)
+	var flash_mult: float = REDUCED_FLASH_MULT if _reduced_flash else 1.0
+	_strike_flash_uniform = clamped_ratio * flash_mult
+	if _impact_flash != null:
+		_impact_flash.modulate.a = clamped_ratio * FLASH_PEAK_OVERLAY_ALPHA * flash_mult
+
+
+func is_reduced_flash() -> bool:
+	return _reduced_flash
 
 
 func get_total_duration(turbo: bool, eerie_contrast: bool = false) -> float:
@@ -326,9 +359,7 @@ func _enter_beat(next_beat: Beat, sync_visuals: bool = true) -> void:
 				_beam_visual.visible = true
 				_beam_visual.modulate.a = 1.0
 			_flash_remaining = FLASH_DURATION_SEC
-			_strike_flash_uniform = 1.0
-			if _impact_flash != null:
-				_impact_flash.modulate.a = FLASH_PEAK_OVERLAY_ALPHA
+			_apply_flash_intensity(1.0)
 			_trauma = 0.85
 			trigger_hitstop(HITSTOP_DURATION_TURBO if _turbo_active else HITSTOP_DURATION_NORMAL)
 			if not _impact_committed:
@@ -382,10 +413,7 @@ func _advance_ambient(dt: float) -> void:
 func _update_flash_and_shake(dt: float) -> void:
 	if _flash_remaining > 0.0:
 		_flash_remaining = maxf(0.0, _flash_remaining - dt)
-		var flash_ratio: float = _flash_remaining / FLASH_DURATION_SEC
-		_strike_flash_uniform = flash_ratio
-		if _impact_flash != null:
-			_impact_flash.modulate.a = flash_ratio * FLASH_PEAK_OVERLAY_ALPHA
+		_apply_flash_intensity(_flash_remaining / FLASH_DURATION_SEC)
 	elif _impact_flash != null and _impact_flash.modulate.a != 0.0:
 		_impact_flash.modulate.a = 0.0
 		_strike_flash_uniform = 0.0
@@ -396,7 +424,11 @@ func _update_flash_and_shake(dt: float) -> void:
 
 
 func _apply_camera_shake() -> void:
-	var shake: float = _trauma * _trauma
+	if _shake_scale <= 0.0:
+		_world_pivot.position = Vector2.ZERO
+		_world_pivot.rotation = 0.0
+		return
+	var shake: float = _trauma * _trauma * _shake_scale
 	_world_pivot.position = Vector2(sin(_shake_time * 1.7), sin(_shake_time * 2.3)) * (SHAKE_POS_AMPLITUDE * shake)
 	_world_pivot.rotation = SHAKE_ROT_AMPLITUDE * shake * sin(_shake_time * 1.1)
 
