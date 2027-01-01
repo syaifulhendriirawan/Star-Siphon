@@ -37,6 +37,8 @@ const LASER_CORE_COLOR_OVERHEAT: Color = Color(1.0, 0.62, 0.44, 0.78)
 const LASER_IMPACT_COLOR_OVERHEAT: Color = Color(1.0, 0.50, 0.32, 0.72)
 const RICOCHET_GLOW_COLOR: Color = Color(0.14, 0.98, 0.62, 0.48)
 const RICOCHET_CORE_COLOR: Color = Color(0.76, 1.0, 0.92, 0.96)
+const HIT_FLASH_COLOR_NORMAL: Color = Color(1.0, 0.55, 0.45, 1.0)
+const HIT_FLASH_COLOR_REDUCED: Color = Color(1.0, 0.88, 0.84, 1.0)
 
 @export var follow_gain: float = 8.0
 @export var max_speed: float = 760.0
@@ -89,6 +91,7 @@ var _ricochet_glow_lines: Array[Line2D] = []
 var _ricochet_core_lines: Array[Line2D] = []
 var _active_ricochet_count: int = 0
 var magnetic_surge_active: bool = false
+var reduced_flash: bool = false
 var _magnet_pulse_phase: float = 0.0
 
 
@@ -144,8 +147,10 @@ func _process(delta: float) -> void:
 	if _paused or _rig_visual == null:
 		return
 	if _invuln_timer > 0.0:
-		var pulse: float = 0.5 + 0.5 * sin(_invuln_timer * TAU * 2.5)
-		_rig_visual.modulate = Color(1.0, 0.55, 0.45, 1.0).lerp(Color.WHITE, pulse)
+		var freq: float = 1.0 if reduced_flash else 2.5
+		var pulse: float = 0.5 + 0.5 * sin(_invuln_timer * TAU * freq)
+		var hit_tint: Color = HIT_FLASH_COLOR_REDUCED if reduced_flash else HIT_FLASH_COLOR_NORMAL
+		_rig_visual.modulate = hit_tint.lerp(Color.WHITE, pulse)
 	elif _rig_visual.modulate != Color.WHITE:
 		_rig_visual.modulate = Color.WHITE
 	if magnetic_surge_active and is_boosting():

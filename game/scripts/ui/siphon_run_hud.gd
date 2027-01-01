@@ -11,6 +11,7 @@ enum HeatVisualState {
 }
 
 signal warp_requested()
+signal settings_requested()
 signal boost_held_changed(held: bool)
 signal heat_vent_requested()
 
@@ -29,6 +30,7 @@ const VENT_BUTTON_IDLE_MODULATE: Color = Color(0.72, 0.78, 0.86, 0.80)
 @onready var _shards_label: Label = %ShardsLabel
 @onready var _timer_label: Label = %TimerLabel
 @onready var _warp_button: Button = %WarpButton
+@onready var _settings_button: Button = %SettingsButton
 @onready var _status_panel: Control = %StatusPanel
 @onready var _shield_label: Label = %ShieldLabel
 @onready var _shield_bar: ProgressBar = %ShieldBar
@@ -64,10 +66,12 @@ var _heat_overheat_fill: StyleBoxFlat = null
 func _ready() -> void:
 	_apply_scifi_theme()
 	_warp_button.pressed.connect(_on_warp_pressed)
+	_settings_button.pressed.connect(_on_settings_pressed)
 	_boost_button.button_down.connect(_on_boost_button_down)
 	_boost_button.button_up.connect(_on_boost_button_up)
 	_vent_button.pressed.connect(_on_vent_button_pressed)
 	_connect_pointer_blocking(_warp_button)
+	_connect_pointer_blocking(_settings_button)
 	_connect_pointer_blocking(_boost_button)
 	_connect_pointer_blocking(_vent_button)
 	_connect_pointer_blocking(_pause_overlay)
@@ -274,6 +278,10 @@ func get_warp_button() -> Button:
 	return _warp_button
 
 
+func get_settings_button() -> Button:
+	return _settings_button
+
+
 func get_shards_label() -> Label:
 	return _shards_label
 
@@ -368,6 +376,10 @@ func _sync_button_states() -> void:
 		_warp_button.disabled = run_buttons_disabled
 		if run_buttons_disabled:
 			_warp_button.release_focus()
+	if _settings_button != null:
+		_settings_button.disabled = run_buttons_disabled
+		if run_buttons_disabled:
+			_settings_button.release_focus()
 	if _boost_button != null:
 		_boost_button.disabled = run_buttons_disabled
 	if _vent_button != null:
@@ -378,6 +390,10 @@ func _sync_button_states() -> void:
 
 func _on_warp_pressed() -> void:
 	warp_requested.emit()
+
+
+func _on_settings_pressed() -> void:
+	settings_requested.emit()
 
 
 func _on_boost_button_down() -> void:
@@ -487,6 +503,9 @@ func _is_point_on_blocking_hud(pos: Vector2) -> bool:
 		return false
 	if _warp_button != null and _warp_button.is_visible_in_tree() and not _warp_button.disabled:
 		if _warp_button.get_global_rect().has_point(pos):
+			return true
+	if _settings_button != null and _settings_button.is_visible_in_tree() and not _settings_button.disabled:
+		if _settings_button.get_global_rect().has_point(pos):
 			return true
 	if _boost_button != null and _boost_button.is_visible_in_tree() and not _boost_button.disabled:
 		if _boost_button.get_global_rect().has_point(pos):

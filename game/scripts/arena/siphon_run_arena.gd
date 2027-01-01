@@ -50,6 +50,8 @@ var _respawn_timer: float = 0.0
 var _pulsar_spawn_timer: float = 6.5
 var _auto_pulsar_enabled: bool = true
 var _nebula_depletion: float = 0.0
+var _shake_scale: float = 1.0
+var _reduced_flash: bool = false
 var crystal_forest_stacks: int = 0
 var ion_aurora_stacks: int = 0
 var overcharge_chain_stacks: int = 0
@@ -181,6 +183,30 @@ func set_nebula_depletion(ratio: float) -> void:
 	_nebula_depletion = clampf(ratio, 0.0, 1.0)
 	if _backdrop != null:
 		_backdrop.set_depletion(_nebula_depletion)
+
+
+func set_shake_scale(scale_value: float) -> void:
+	_shake_scale = clampf(scale_value, 0.0, 1.0)
+	if _camera != null:
+		_camera.set_shake_scale(_shake_scale)
+
+
+func get_shake_scale() -> float:
+	return _shake_scale
+
+
+func set_reduced_flash(enabled: bool) -> void:
+	_reduced_flash = enabled
+	if _mining_rig != null:
+		_mining_rig.reduced_flash = _reduced_flash
+	if _crystals_layer != null:
+		for child: Node in _crystals_layer.get_children():
+			if child is StarCrystal:
+				(child as StarCrystal).reduced_flash = _reduced_flash
+
+
+func is_reduced_flash() -> bool:
+	return _reduced_flash
 
 
 func get_nebula_depletion() -> float:
@@ -318,6 +344,7 @@ func spawn_crystal_at(
 	crystal.max_hp = hp
 	crystal.shard_reward = reward
 	crystal.is_large = is_large
+	crystal.reduced_flash = _reduced_flash
 	crystal.position = _crystals_layer.to_local(world_pos)
 	crystal.set_paused(_is_paused)
 	crystal.shattered.connect(_on_crystal_shattered.bind(crystal))

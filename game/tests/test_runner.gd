@@ -62,6 +62,7 @@ func _run_all(user_args: PackedStringArray) -> void:
 	var tests: Array[String] = [
 		"test_project_web_compatibility_config",
 		"test_platform_bridge_local_save_roundtrip",
+		"test_local_platform_bridge_atomic_and_backup_recovery",
 		"test_local_platform_bridge_mobile_web_detection",
 		"test_platform_services_autoload_seam",
 		"test_session_instant_start_and_platform_signals",
@@ -108,6 +109,10 @@ func _run_all(user_args: PackedStringArray) -> void:
 		"test_hud_clears_consumed_touch_indices_across_transitions",
 		"test_upgrade_catalog_and_economy_state_foundation",
 		"test_defensive_save_schema_and_import_snapshot_sync",
+		"test_economy_settings_schema_validation_and_turbo_sync",
+		"test_session_boot_load_resume_and_safe_autosave",
+		"test_accessibility_settings_live_effects_and_audio_bus",
+		"test_settings_overlay_ui_zero_esc_pause_and_turbo_sync",
 		"test_ad_state_pause_and_audio_isolation",
 		"test_earth_quota_3_run_cycle_partial_strikes_and_legacy_payout",
 		"test_all_9_base_and_legacy_upgrades_modify_real_gameplay_and_reject_unaffordable",
@@ -286,6 +291,71 @@ func test_platform_bridge_local_save_roundtrip() -> bool:
 	if FileAccess.file_exists(temp_save_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(temp_save_path))
 	return true
+
+
+func test_local_platform_bridge_atomic_and_backup_recovery() -> bool:
+	var local_bridge := LocalPlatformBridge.new()
+	var base_path := "user://test_star_siphon_atomic.json"
+	var bak_path := base_path + ".bak"
+	var tmp_path := base_path + ".tmp"
+	_remove_user_file_if_exists(base_path)
+	_remove_user_file_if_exists(bak_path)
+	_remove_user_file_if_exists(tmp_path)
+
+	local_bridge.save_path = base_path
+	local_bridge.init()
+
+	var payload_a := '{"schema_version":1,"v":1}'
+	var payload_b := '{"schema_version":1,"v":2}'
+	var payload_c := '{"schema_version":1,"v":3}'
+
+	assert_true(local_bridge.save_data(payload_a), "atomic_save_a_ok")
+	assert_eq(local_bridge.load_data(), payload_a, "atomic_load_a_ok")
+	assert_false(FileAccess.file_exists(tmp_path), "atomic_save_a_cleans_tmp")
+
+	# Saving B rotates valid A into .bak.
+	assert_true(local_bridge.save_data(payload_b), "atomic_save_b_ok")
+	assert_eq(local_bridge.load_data(), payload_b, "atomic_load_b_ok")
+	assert_true(FileAccess.file_exists(bak_path), "atomic_save_b_creates_bak")
+	assert_eq(FileAccess.get_file_as_string(bak_path), payload_a, "atomic_bak_holds_payload_a")
+	assert_false(FileAccess.file_exists(tmp_path), "atomic_save_b_cleans_tmp")
+
+	# Corrupt primary falls back cleanly to .bak.
+	var corrupt_file := FileAccess.open(base_path, FileAccess.WRITE)
+	assert_not_null(corrupt_file, "atomic_corrupt_writer_opens")
+	if corrupt_file != null:
+		corrupt_file.store_string('{"schema_version":1,"br')
+		corrupt_file.close()
+	assert_eq(local_bridge.load_data(), payload_a, "atomic_corrupt_primary_falls_back_to_bak")
+
+	# Saving C while primary is corrupt MUST NOT overwrite good .bak with corrupt primary.
+	assert_true(local_bridge.save_data(payload_c), "atomic_save_c_after_corrupt_ok")
+	assert_eq(local_bridge.load_data(), payload_c, "atomic_load_c_ok")
+	assert_eq(FileAccess.get_file_as_string(bak_path), payload_a, "atomic_corrupt_primary_preserves_good_bak")
+
+	# Reject non-dict / invalid JSON payloads without clobbering primary or .bak.
+	assert_false(local_bridge.save_data('{"broken":'), "atomic_rejects_invalid_json_payload")
+	assert_false(local_bridge.save_data('[1,2,3]'), "atomic_rejects_array_json_payload")
+	assert_eq(local_bridge.load_data(), payload_c, "atomic_rejected_save_keeps_primary")
+	assert_eq(FileAccess.get_file_as_string(bak_path), payload_a, "atomic_rejected_save_keeps_bak")
+
+	# Corrupt both primary and .bak -> returns empty string safely.
+	for p: String in [base_path, bak_path]:
+		var bad := FileAccess.open(p, FileAccess.WRITE)
+		if bad != null:
+			bad.store_string("not-json")
+			bad.close()
+	assert_eq(local_bridge.load_data(), "", "atomic_both_corrupt_returns_empty")
+
+	_remove_user_file_if_exists(base_path)
+	_remove_user_file_if_exists(bak_path)
+	_remove_user_file_if_exists(tmp_path)
+	return true
+
+
+func _remove_user_file_if_exists(user_path: String) -> void:
+	if FileAccess.file_exists(user_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(user_path))
 
 
 func test_local_platform_bridge_mobile_web_detection() -> bool:
@@ -1315,11 +1385,16 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			var shards_rect: Rect2 = hud.get_shards_label().get_global_rect()
 			var timer_rect: Rect2 = hud.get_timer_label().get_global_rect()
 			var warp_rect: Rect2 = hud.get_warp_button().get_global_rect()
+			var hud_set_rect: Rect2 = hud.get_settings_button().get_global_rect()
 			var status_rect: Rect2 = hud.get_status_panel().get_global_rect()
 			assert_false(shards_rect.intersects(timer_rect), "shards_timer_no_overlap_%s" % tag)
 			assert_false(timer_rect.intersects(warp_rect), "timer_warp_no_overlap_%s" % tag)
 			assert_false(shards_rect.intersects(warp_rect), "shards_warp_no_overlap_%s" % tag)
+			assert_false(warp_rect.intersects(hud_set_rect), "warp_set_no_overlap_%s" % tag)
+			assert_false(timer_rect.intersects(hud_set_rect), "timer_set_no_overlap_%s" % tag)
+			assert_false(shards_rect.intersects(hud_set_rect), "shards_set_no_overlap_%s" % tag)
 			assert_false(status_rect.intersects(shards_rect), "status_top_no_overlap_%s" % tag)
+			assert_false(status_rect.intersects(hud_set_rect), "status_set_no_overlap_%s" % tag)
 
 			if device_mode == "desktop":
 				assert_true(hud.is_desktop_hint_visible(), "desktop_hint_visible_%s" % tag)
@@ -1327,6 +1402,7 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				var hint_rect: Rect2 = hud.get_desktop_hint_panel().get_global_rect()
 				assert_false(status_rect.intersects(hint_rect), "status_hint_no_overlap_%s" % tag)
 				assert_false(hint_rect.intersects(warp_rect), "hint_warp_no_overlap_%s" % tag)
+				assert_false(hint_rect.intersects(hud_set_rect), "hint_set_no_overlap_%s" % tag)
 			else:
 				assert_false(hud.is_desktop_hint_visible(), "desktop_hint_hidden_%s" % tag)
 				assert_true(hud.is_mobile_controls_visible(), "mobile_box_visible_%s" % tag)
@@ -1336,6 +1412,7 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				assert_false(status_rect.intersects(boost_rect), "status_boost_no_overlap_%s" % tag)
 				assert_false(vent_rect.intersects(boost_rect), "vent_boost_no_overlap_%s" % tag)
 				assert_false(boost_rect.intersects(warp_rect), "boost_warp_no_overlap_%s" % tag)
+				assert_false(boost_rect.intersects(hud_set_rect), "boost_set_no_overlap_%s" % tag)
 
 			assert_eq(_has_clean_visible_copy(hud_root), 0, "hud_has_zero_emoji_or_esc_%s" % tag)
 
@@ -1364,6 +1441,7 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				if hud_bot_margin != null:
 					assert_le(t_rect.end.y, hud_bot_margin.get_global_rect().position.y + 0.5, "layout_toast_above_hud_bottom_%s" % tag)
 				assert_false(t_rect.intersects(warp_rect), "layout_toast_no_overlap_warp_%s" % tag)
+				assert_false(t_rect.intersects(hud_set_rect), "layout_toast_no_overlap_set_%s" % tag)
 				assert_true(
 					_check_visible_font_sizes_ge(t_root, 18.0, "toast_run_fonts_%s" % tag),
 					"layout_toast_fonts_ge_18_%s" % tag
@@ -1394,6 +1472,7 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			assert_eq(station_root.mouse_filter, Control.MOUSE_FILTER_IGNORE, "station_root_ignores_mouse_%s" % tag)
 
 			var nebula_rect := station.get_node_or_null("%NebulaDepletionRect") as ColorRect
+			assert_true(station.is_nebula_backdrop_full_bleed(), "station_nebula_full_bleed_no_black_bars_%s" % tag)
 			var planet_rect := station.get_node_or_null("%PlanetRect") as ColorRect
 			var planet_stage := station.get_node_or_null("WorldPivot/PlanetStage") as Control
 			var cannon_anchor := station.get_node_or_null("WorldPivot/CannonAnchor") as Control
@@ -1454,6 +1533,7 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			var tb_rect: Rect2 = station.get_turbo_toggle_button().get_global_rect()
 			var fb_rect: Rect2 = station.get_fire_beam_button().get_global_rect()
 			var lr_rect: Rect2 = station.get_launch_run_button().get_global_rect()
+			var st_set_rect: Rect2 = station.get_settings_button().get_global_rect()
 			assert_false(ae_rect.intersects(lg_rect), "station_aether_legacy_no_overlap_%s" % tag)
 			assert_false(lg_rect.intersects(st_rect), "station_legacy_strikes_no_overlap_%s" % tag)
 			assert_false(st_rect.intersects(pr_rect), "station_strikes_progress_no_overlap_%s" % tag)
@@ -1463,7 +1543,9 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 			assert_false(up_rect.intersects(tb_rect), "station_upgrades_turbo_no_overlap_%s" % tag)
 			assert_false(tb_rect.intersects(fb_rect), "station_turbo_fire_no_overlap_%s" % tag)
 			assert_false(fb_rect.intersects(lr_rect), "station_fire_launch_no_overlap_%s" % tag)
+			assert_false(lr_rect.intersects(st_set_rect), "station_launch_set_no_overlap_%s" % tag)
 			assert_false(up_rect.intersects(ae_rect), "station_bottom_top_no_overlap_%s" % tag)
+			assert_false(st_set_rect.intersects(pr_rect), "station_set_top_no_overlap_%s" % tag)
 
 			# Verify NarrativeToast clears StationHub TopMargin (incl. vertical SubTopBar at 720x720) & BottomMargin.
 			var st_toast: NarrativeToast = session.get_narrative_toast()
@@ -1738,6 +1820,48 @@ func test_responsive_hud_layout_16_9_and_1_1() -> bool:
 				"resume_station_restores_launch_focus_%s" % tag
 			)
 
+			# Verify SettingsOverlay bounds, fonts, copy, and PauseOverlay precedence at every size & device mode.
+			var settings_overlay: SettingsOverlay = session.get_settings_overlay()
+			assert_not_null(settings_overlay, "layout_settings_overlay_present_%s" % tag)
+			if settings_overlay != null:
+				assert_true(session.open_settings(), "layout_settings_opens_%s" % tag)
+				await process_frame
+				var s_root: Control = settings_overlay.get_overlay_root()
+				var s_card: PanelContainer = settings_overlay.get_card_panel()
+				assert_true(settings_overlay.is_overlay_visible(), "layout_settings_visible_%s" % tag)
+				assert_true(
+					_check_visible_controls_in_rect(s_card, screen, "settings_card_%s" % tag),
+					"layout_settings_card_within_viewport_%s" % tag
+				)
+				assert_true(
+					_check_visible_font_sizes_ge(s_root, 18.0, "settings_fonts_%s" % tag),
+					"layout_settings_fonts_ge_18_%s" % tag
+				)
+				assert_eq(_has_clean_visible_copy(s_root), 0, "layout_settings_clean_copy_%s" % tag)
+				var s_shake_r: Rect2 = settings_overlay.get_shake_slider().get_global_rect()
+				var s_vol_r: Rect2 = settings_overlay.get_volume_slider().get_global_rect()
+				var s_flash_r: Rect2 = settings_overlay.get_flash_button().get_global_rect()
+				var s_mute_r: Rect2 = settings_overlay.get_mute_button().get_global_rect()
+				var s_turbo_r: Rect2 = settings_overlay.get_turbo_button().get_global_rect()
+				var s_close_r: Rect2 = settings_overlay.get_close_button().get_global_rect()
+				assert_false(s_close_r.intersects(s_shake_r), "layout_settings_close_shake_no_overlap_%s" % tag)
+				assert_false(s_shake_r.intersects(s_flash_r), "layout_settings_shake_flash_no_overlap_%s" % tag)
+				assert_false(s_flash_r.intersects(s_vol_r), "layout_settings_flash_vol_no_overlap_%s" % tag)
+				assert_false(s_vol_r.intersects(s_mute_r), "layout_settings_vol_mute_no_overlap_%s" % tag)
+				assert_false(s_mute_r.intersects(s_turbo_r), "layout_settings_mute_turbo_no_overlap_%s" % tag)
+				fake.simulate_pause(true)
+				await process_frame
+				assert_false(settings_overlay.is_overlay_visible(), "layout_settings_yields_to_pause_%s" % tag)
+				assert_true(
+					_check_visible_controls_in_rect(hud_root, screen, "pause_over_settings_%s" % tag),
+					"layout_pause_over_settings_within_viewport_%s" % tag
+				)
+				fake.simulate_pause(false)
+				await process_frame
+				assert_true(settings_overlay.is_overlay_visible(), "layout_settings_restores_after_pause_%s" % tag)
+				assert_true(session.close_settings(), "layout_settings_closes_%s" % tag)
+				await process_frame
+
 		await _unmount_viewport_session(vp)
 
 	return true
@@ -1784,6 +1908,10 @@ func test_no_dead_connections_and_architecture_boundaries() -> bool:
 				assert_false(src.contains("user://"), "no_raw_user_path_in_%s" % file_name)
 				assert_false(src.contains("KEY_ESCAPE"), "no_escape_key_in_%s" % file_name)
 				assert_false(src.contains("ui_cancel"), "no_ui_cancel_in_%s" % file_name)
+			assert_false(src.contains("localStorage"), "no_local_storage_in_%s" % file_name)
+			assert_false(src.contains("sessionStorage"), "no_session_storage_in_%s" % file_name)
+			assert_false(src.contains("IndexedDB"), "no_indexed_db_in_%s" % file_name)
+			assert_false(src.contains("JSON.parse_string"), "no_json_parse_string_in_%s" % file_name)
 			if dir_path in ["res://scripts/arena", "res://scripts/station", "res://scripts/ui"]:
 				assert_false(src.contains("PlatformServices"), "no_direct_platform_services_in_%s" % file_name)
 			if file_name != "fake_platform_bridge.gd":
@@ -4039,6 +4167,652 @@ func test_upgrade_catalog_and_economy_state_foundation() -> bool:
 	assert_true(is_equal_approx(restored.best_restoration_pct, 0.25), "blackout_records_best_restoration_pct")
 	assert_true(restored.act1_completed, "blackout_keeps_act1_completed")
 	assert_eq(restored.seen_narrative_beats, [NarrativeCatalog.BEAT_FIRST_BIOME] as Array[String], "blackout_keeps_narrative_beats")
+	return true
+
+
+func test_economy_settings_schema_validation_and_turbo_sync() -> bool:
+	var econ := EconomyState.new()
+	assert_eq(econ.settings_shake_scale, 1.0, "settings_default_shake_scale_1")
+	assert_false(econ.settings_reduced_flash, "settings_default_reduced_flash_false")
+	assert_eq(econ.settings_master_volume, 1.0, "settings_default_master_volume_1")
+	assert_false(econ.settings_muted, "settings_default_muted_false")
+	assert_false(econ.settings_turbo_strike, "settings_default_turbo_false")
+
+	# Populate every Cycle + Permanent field including settings and JSON round-trip.
+	econ.quota_index = 4
+	econ.quota_target = UpgradeCatalog.get_quota_target(4)
+	econ.quota_paid = 75
+	econ.runs_remaining = 1
+	econ.extra_run_ad_used = true
+	econ.aether_energy = 142
+	econ.base_upgrade_levels[UpgradeCatalog.ID_RIG_LASER_POWER] = 2
+	econ.base_upgrade_levels[UpgradeCatalog.ID_RELAY_OVERDRIVE] = 1
+	econ.active_perks = [PerkCatalog.ID_CRYSTAL_FOREST, PerkCatalog.ID_SHOCKWAVE_VENT] as Array[String]
+	econ.pending_perk_drafts = 1
+	econ.current_draft_options = [PerkCatalog.ID_ION_AURORA, PerkCatalog.ID_OVERCHARGE_CHAIN, PerkCatalog.ID_MAGNETIC_SURGE] as Array[String]
+	econ.strikes_fired_count = 5
+	econ.turbo_strike_unlocked = true
+	econ.turbo_strike_enabled = true
+	econ.planet_restoration = 0.24
+	econ.nebula_depletion = 0.31
+	econ.endless_mode = false
+	econ.pending_act1_complete = true
+	econ.pending_act1_is_repeat = true
+	econ.legacy_points = 11
+	econ.legacy_upgrade_levels[UpgradeCatalog.ID_LEGACY_RESONANCE_GAIN] = 1
+	econ.discovered_biomes = [PerkCatalog.BIOME_CRYSTAL_FOREST] as Array[String]
+	econ.best_restoration_pct = 0.39
+	econ.act1_completed = true
+	econ.seen_narrative_beats = [NarrativeCatalog.BEAT_RUN_START, NarrativeCatalog.BEAT_FIRST_STRIKE] as Array[String]
+	econ.settings_shake_scale = 0.35
+	econ.settings_reduced_flash = true
+	econ.settings_master_volume = 0.6
+	econ.settings_muted = true
+	econ.settings_turbo_strike = true
+
+	var raw_json: String = JSON.stringify(econ.to_save_dict())
+	var parser := JSON.new()
+	assert_eq(parser.parse(raw_json), OK, "settings_json_parses")
+	var parsed: Dictionary = parser.data as Dictionary
+	assert_eq(int(parsed["schema_version"]), 1, "settings_schema_version_stays_1")
+	assert_true(parsed["permanent"].has("settings"), "settings_stored_under_permanent")
+
+	var loaded := EconomyState.new()
+	assert_true(loaded.from_save_dict(parsed), "settings_full_roundtrip_loads")
+	assert_eq(loaded.quota_index, 4, "rt_quota_index")
+	assert_eq(loaded.quota_paid, 75, "rt_quota_paid")
+	assert_eq(loaded.runs_remaining, 1, "rt_runs_remaining")
+	assert_true(loaded.extra_run_ad_used, "rt_extra_run_ad_used")
+	assert_eq(loaded.aether_energy, 142, "rt_aether_energy")
+	assert_eq(loaded.get_upgrade_level(UpgradeCatalog.ID_RIG_LASER_POWER), 2, "rt_base_rig_lvl")
+	assert_eq(loaded.get_upgrade_level(UpgradeCatalog.ID_RELAY_OVERDRIVE), 1, "rt_base_relay_lvl")
+	assert_eq(loaded.active_perks, [PerkCatalog.ID_CRYSTAL_FOREST, PerkCatalog.ID_SHOCKWAVE_VENT] as Array[String], "rt_active_perks")
+	assert_eq(loaded.pending_perk_drafts, 1, "rt_pending_drafts")
+	assert_eq(loaded.current_draft_options, [PerkCatalog.ID_ION_AURORA, PerkCatalog.ID_OVERCHARGE_CHAIN, PerkCatalog.ID_MAGNETIC_SURGE] as Array[String], "rt_draft_options")
+	assert_eq(loaded.legacy_points, 11, "rt_legacy_points")
+	assert_eq(loaded.get_upgrade_level(UpgradeCatalog.ID_LEGACY_RESONANCE_GAIN), 1, "rt_legacy_upgrade")
+	assert_eq(loaded.discovered_biomes, [PerkCatalog.BIOME_CRYSTAL_FOREST] as Array[String], "rt_discovered_biomes")
+	assert_true(is_equal_approx(loaded.best_restoration_pct, 0.39), "rt_best_restoration")
+	assert_true(loaded.act1_completed, "rt_act1_completed")
+	assert_false(loaded.endless_mode, "rt_endless_mode")
+	assert_true(loaded.pending_act1_complete, "rt_pending_act1_complete")
+	assert_true(loaded.pending_act1_is_repeat, "rt_pending_act1_is_repeat")
+	assert_eq(loaded.seen_narrative_beats, [NarrativeCatalog.BEAT_RUN_START, NarrativeCatalog.BEAT_FIRST_STRIKE] as Array[String], "rt_seen_narrative_beats")
+	assert_true(is_equal_approx(loaded.settings_shake_scale, 0.35), "rt_settings_shake_scale")
+	assert_true(loaded.settings_reduced_flash, "rt_settings_reduced_flash")
+	assert_true(is_equal_approx(loaded.settings_master_volume, 0.6), "rt_settings_master_volume")
+	assert_true(loaded.settings_muted, "rt_settings_muted")
+	assert_true(loaded.settings_turbo_strike, "rt_settings_turbo_strike")
+
+	# Blackout preserves ALL permanent settings including turbo_strike preference.
+	loaded.reset_cycle_for_blackout()
+	assert_false(loaded.turbo_strike_unlocked, "blackout_relocks_turbo_cycle")
+	assert_false(loaded.turbo_strike_enabled, "blackout_disables_turbo_cycle")
+	assert_true(is_equal_approx(loaded.settings_shake_scale, 0.35), "blackout_keeps_shake_scale")
+	assert_true(loaded.settings_reduced_flash, "blackout_keeps_reduced_flash")
+	assert_true(is_equal_approx(loaded.settings_master_volume, 0.6), "blackout_keeps_master_volume")
+	assert_true(loaded.settings_muted, "blackout_keeps_muted")
+	assert_true(loaded.settings_turbo_strike, "blackout_keeps_turbo_pref")
+
+	# Legacy save missing permanent.settings resets settings to defaults & falls back turbo_strike from cycle.
+	var no_settings: Dictionary = parsed.duplicate(true)
+	no_settings["permanent"].erase("settings")
+	no_settings["cycle"]["turbo_strike_unlocked"] = true
+	no_settings["cycle"]["turbo_strike_enabled"] = true
+	var legacy_econ := EconomyState.new()
+	legacy_econ.settings_shake_scale = 0.1
+	legacy_econ.settings_reduced_flash = true
+	assert_true(legacy_econ.from_save_dict(no_settings), "missing_settings_still_loads")
+	assert_eq(legacy_econ.settings_shake_scale, 1.0, "missing_settings_defaults_shake_1")
+	assert_false(legacy_econ.settings_reduced_flash, "missing_settings_defaults_flash_false")
+	assert_eq(legacy_econ.settings_master_volume, 1.0, "missing_settings_defaults_volume_1")
+	assert_false(legacy_econ.settings_muted, "missing_settings_defaults_muted_false")
+	assert_true(legacy_econ.settings_turbo_strike, "missing_settings_falls_back_turbo_from_cycle")
+	assert_true(legacy_econ.turbo_strike_enabled, "missing_settings_keeps_cycle_turbo_enabled")
+
+	# Corrupt / out-of-range settings clamp/default cleanly.
+	var bad_settings: Dictionary = parsed.duplicate(true)
+	bad_settings["permanent"]["settings"] = {
+		"shake_scale": -2.5,
+		"reduced_flash": "yes",
+		"master_volume": 9.0,
+		"muted": 1,
+		"turbo_strike": null,
+	}
+	var clamped_econ := EconomyState.new()
+	assert_true(clamped_econ.from_save_dict(bad_settings), "bad_settings_values_load_safely")
+	assert_eq(clamped_econ.settings_shake_scale, 0.0, "bad_shake_clamped_to_0")
+	assert_false(clamped_econ.settings_reduced_flash, "bad_flash_defaults_false")
+	assert_eq(clamped_econ.settings_master_volume, 1.0, "bad_volume_clamped_to_1")
+	assert_false(clamped_econ.settings_muted, "bad_muted_defaults_false")
+	assert_false(clamped_econ.settings_turbo_strike, "bad_turbo_defaults_false")
+
+	# Explicit cycle.turbo_strike_enabled=false wins over permanent.settings.turbo_strike=true on load,
+	# while missing cycle.turbo_strike_enabled auto-applies permanent.settings.turbo_strike.
+	var auto_turbo: Dictionary = parsed.duplicate(true)
+	auto_turbo["cycle"]["turbo_strike_unlocked"] = true
+	auto_turbo["cycle"].erase("turbo_strike_enabled")
+	auto_turbo["permanent"]["settings"]["turbo_strike"] = true
+	var auto_econ := EconomyState.new()
+	assert_true(auto_econ.from_save_dict(auto_turbo), "auto_turbo_save_loads")
+	assert_true(auto_econ.turbo_strike_enabled, "missing_cycle_turbo_applies_setting")
+	auto_turbo["cycle"]["turbo_strike_enabled"] = false
+	var override_econ := EconomyState.new()
+	assert_true(override_econ.from_save_dict(auto_turbo), "override_turbo_save_loads")
+	assert_false(override_econ.turbo_strike_enabled, "explicit_cycle_turbo_false_preserved")
+	assert_true(override_econ.settings_turbo_strike, "setting_turbo_pref_preserved")
+
+	# Non-dict settings resets all 5 fields to defaults; newer schema_version=99 refused cleanly.
+	var non_dict: Dictionary = parsed.duplicate(true)
+	non_dict["permanent"]["settings"] = "corrupt"
+	var non_dict_econ := EconomyState.new()
+	non_dict_econ.settings_muted = true
+	assert_true(non_dict_econ.from_save_dict(non_dict), "non_dict_settings_loads")
+	assert_false(non_dict_econ.settings_muted, "non_dict_settings_resets_defaults")
+
+	var nan_dict: Dictionary = parsed.duplicate(true)
+	nan_dict["permanent"]["settings"] = {"shake_scale": NAN, "master_volume": INF}
+	var nan_econ := EconomyState.new()
+	assert_true(nan_econ.from_save_dict(nan_dict), "nan_settings_loads")
+	assert_eq(nan_econ.settings_shake_scale, 1.0, "nan_shake_defaults_1")
+	assert_eq(nan_econ.settings_master_volume, 1.0, "inf_volume_defaults_1")
+
+	var newer: Dictionary = parsed.duplicate(true)
+	newer["schema_version"] = 99
+	assert_false(loaded.from_save_dict(newer), "newer_schema_version_refused")
+	assert_eq(loaded.legacy_points, 11, "refused_newer_schema_preserves_state")
+	return true
+
+
+func test_session_boot_load_resume_and_safe_autosave() -> bool:
+	var default_user_save := "user://save.json"
+	var existed_before: bool = FileAccess.file_exists(default_user_save)
+
+	# 1. Empty save -> instant Run 1; corrupt JSON / newer schema -> instant Run 1 without errors.
+	for bad_payload: String in ["", '{"broken":', '{"schema_version":99,"cycle":{},"permanent":{}}']:
+		var bad_fake := FakePlatformBridge.new()
+		bad_fake.stored_data = bad_payload
+		var bad_session: GameSession = await _mount_session(bad_fake)
+		assert_not_null(bad_session, "boot_bad_session_mounts")
+		if bad_session != null:
+			assert_eq(bad_session.get_state(), GameSession.State.SIPHON_RUN, "boot_empty_or_bad_starts_run_1")
+		await _unmount_main_session(bad_session)
+
+	# 2. Settings-only save still boots directly into instant Run 1 (no station strand).
+	var settings_only_econ := EconomyState.new()
+	settings_only_econ.settings_shake_scale = 0.4
+	settings_only_econ.settings_reduced_flash = true
+	var settings_fake := FakePlatformBridge.new()
+	settings_fake.stored_data = JSON.stringify(settings_only_econ.to_save_dict())
+	var settings_session: GameSession = await _mount_session(settings_fake)
+	assert_not_null(settings_session, "boot_settings_only_mounts")
+	if settings_session != null:
+		assert_eq(settings_session.get_state(), GameSession.State.SIPHON_RUN, "boot_settings_only_starts_run_1")
+		assert_true(is_equal_approx(settings_session.get_economy_state().settings_shake_scale, 0.4), "boot_settings_only_restores_shake")
+		assert_true(settings_session.get_economy_state().settings_reduced_flash, "boot_settings_only_restores_flash")
+	await _unmount_main_session(settings_session)
+
+	# 3. End-to-end save -> unmount -> remount via FakePlatformBridge ONLY (zero user:// writes).
+	var fake := FakePlatformBridge.new()
+	fake.rewarded_supported = true
+	fake.rewarded_result = true
+	var session_a: GameSession = await _mount_session(fake)
+	assert_not_null(session_a, "autosave_session_a_mounts")
+	if session_a == null:
+		await _unmount_main_session(null)
+		return true
+	var station_a: StationHub = session_a.get_station_hub()
+	station_a.get_presenter().set_auto_step_enabled(false)
+
+	# Run conversion autosaves.
+	var saves_before_warp: int = fake.saved_payloads.size()
+	session_a.get_arena().add_star_shards(120)
+	session_a.request_manual_warp()
+	await process_frame
+	assert_eq(session_a.get_state(), GameSession.State.STATION_HUB, "autosave_warped_to_station")
+	assert_gt(float(fake.saved_payloads.size()), float(saves_before_warp), "run_conversion_autosaves")
+	assert_eq(session_a.get_aether_energy(), 120, "autosave_aether_120")
+
+	# Upgrade purchase autosaves.
+	var saves_before_upg: int = fake.saved_payloads.size()
+	assert_true(session_a.purchase_upgrade(UpgradeCatalog.ID_RIG_LASER_POWER), "autosave_buys_upgrade")
+	assert_gt(float(fake.saved_payloads.size()), float(saves_before_upg), "upgrade_purchase_autosaves")
+
+	# Mid-uncommitted strike MUST NOT save torn Aether deduction (even on platform pause!).
+	var aether_pre_strike: int = session_a.get_aether_energy()
+	var saves_before_strike: int = fake.saved_payloads.size()
+	assert_true(session_a.fire_orbital_strike(15), "autosave_strike_starts")
+	assert_eq(session_a.get_state(), GameSession.State.ORBITAL_STRIKE, "autosave_in_strike")
+	assert_eq(session_a.get_aether_energy(), aether_pre_strike - 15, "autosave_strike_deducted_memory")
+	assert_false(session_a.save_progress(), "save_progress_refuses_uncommitted_strike")
+	fake.simulate_pause(true)
+	await process_frame
+	assert_eq(fake.saved_payloads.size(), saves_before_strike, "pause_mid_strike_does_not_save_torn_state")
+	fake.simulate_pause(false)
+	await process_frame
+
+	# Beat 3 commit + Beat 4 finish DO save safely.
+	await _finish_active_strike(session_a)
+	await process_frame
+	assert_gt(float(fake.saved_payloads.size()), float(saves_before_strike), "strike_commit_autosaves")
+
+	# Fire strikes #2 and #3 to finish Q1 -> enters PERK_DRAFT and autosaves.
+	assert_true(session_a.fire_orbital_strike(15), "autosave_strike_2_fires")
+	await _finish_active_strike(session_a)
+	assert_true(session_a.fire_orbital_strike(15), "autosave_strike_3_fires")
+	await _finish_active_strike(session_a)
+	await process_frame
+	assert_eq(session_a.get_state(), GameSession.State.PERK_DRAFT, "autosave_in_perk_draft")
+	var saved_draft_opts: Array[String] = session_a.get_current_draft_options()
+	assert_eq(saved_draft_opts.size(), 3, "autosave_draft_has_3_options")
+	var saved_aether_before_remount: int = session_a.get_aether_energy()
+	var saved_legacy_before_remount: int = session_a.get_legacy_points()
+	var saved_rest_before_remount: float = session_a.get_planet_restoration()
+	var saved_depl_before_remount: float = session_a.get_nebula_depletion()
+	await _unmount_main_session(session_a)
+
+	# Remount fresh GameSession with same FakePlatformBridge -> resumes straight into PERK_DRAFT!
+	var session_b: GameSession = await _mount_session(fake)
+	assert_not_null(session_b, "autosave_session_b_mounts")
+	if session_b == null:
+		await _unmount_main_session(null)
+		return true
+	assert_eq(session_b.get_state(), GameSession.State.PERK_DRAFT, "remount_resumes_perk_draft")
+	assert_eq(session_b.get_current_draft_options(), saved_draft_opts, "remount_restores_exact_draft_options")
+	assert_eq(session_b.get_aether_energy(), saved_aether_before_remount, "remount_restores_aether")
+	assert_eq(session_b.get_legacy_points(), saved_legacy_before_remount, "remount_restores_legacy")
+	assert_eq(session_b.get_upgrade_level(UpgradeCatalog.ID_RIG_LASER_POWER), 1, "remount_restores_upgrade_level")
+	assert_true(is_equal_approx(session_b.get_planet_restoration(), saved_rest_before_remount), "remount_restores_planet_restoration")
+	assert_true(is_equal_approx(session_b.get_nebula_depletion(), saved_depl_before_remount), "remount_restores_nebula_depletion")
+	assert_true(session_b.is_turbo_strike_unlocked(), "remount_restores_turbo_unlocked")
+
+	# Pick perk -> enable Turbo Strike -> autosaves BOTH permanent.settings.turbo_strike & cycle.
+	assert_true(session_b.select_perk(saved_draft_opts[0]), "remount_selects_saved_perk")
+	assert_eq(session_b.get_state(), GameSession.State.STATION_HUB, "remount_enters_station_after_perk")
+	session_b.set_turbo_strike_enabled(true)
+	assert_true(session_b.is_turbo_strike_enabled(), "remount_enables_turbo")
+	assert_true(session_b.get_economy_state().settings_turbo_strike, "remount_syncs_settings_turbo_pref")
+
+	# Trigger deadline -> verify remount routes to STATION_HUB with BlackoutOverlay visible!
+	_import_session_overrides(session_b, {"runs_remaining": 0, "quota_paid": 0, "aether_energy": 0})
+	assert_true(session_b.save_progress(), "save_deadline_state")
+	await _unmount_main_session(session_b)
+
+	var session_c: GameSession = await _mount_session(fake)
+	assert_not_null(session_c, "autosave_session_c_mounts")
+	if session_c == null:
+		await _unmount_main_session(null)
+		return true
+	assert_eq(session_c.get_state(), GameSession.State.STATION_HUB, "remount_deadline_routes_to_station_hub")
+	assert_true(session_c.is_deadline_reached(), "remount_deadline_reached")
+	assert_true(session_c.get_station_hub().get_blackout_overlay().visible, "remount_deadline_shows_blackout_overlay")
+
+	# Extra run ad autosaves; Blackout preserves settings_turbo_strike & Strike #3 auto-enables Turbo!
+	var saves_before_ad: int = fake.saved_payloads.size()
+	assert_true(session_c.request_extra_run_ad(), "autosave_extra_run_ad_ok")
+	assert_gt(float(fake.saved_payloads.size()), float(saves_before_ad), "extra_run_ad_autosaves")
+	_import_session_overrides(session_c, {"runs_remaining": 0, "quota_paid": 0, "aether_energy": 0})
+	var saves_before_bo: int = fake.saved_payloads.size()
+	assert_true(session_c.trigger_blackout(), "autosave_blackout_ok")
+	assert_gt(float(fake.saved_payloads.size()), float(saves_before_bo), "blackout_autosaves")
+	assert_false(session_c.is_turbo_strike_unlocked(), "blackout_relocks_turbo")
+	assert_true(session_c.get_economy_state().settings_turbo_strike, "blackout_keeps_turbo_setting")
+
+	session_c.get_station_hub().get_presenter().set_auto_step_enabled(false)
+	_import_session_overrides(session_c, {"aether_energy": 45, "quota_index": 1, "quota_paid": 0})
+	for _s: int in range(3):
+		assert_true(session_c.fire_orbital_strike(15), "reunlock_strike_fires")
+		await _finish_active_strike(session_c)
+	await _pick_first_perk_if_pending(session_c, false)
+	assert_true(session_c.is_turbo_strike_unlocked(), "reunlock_strike_3_unlocks_turbo")
+	assert_true(session_c.is_turbo_strike_enabled(), "reunlock_strike_3_auto_applies_saved_turbo_pref")
+
+	# Act 1 Complete save -> remount resumes straight into ACT1_COMPLETE; Endless & New Cycle autosave!
+	_import_session_overrides(session_c, {
+		"quota_index": 5,
+		"quota_paid": 0,
+		"aether_energy": 320,
+		"endless_mode": false,
+		"pending_act1_complete": false,
+	})
+	assert_true(session_c.fire_orbital_strike(320), "autosave_q5_fires")
+	await _finish_active_strike(session_c)
+	assert_eq(session_c.get_state(), GameSession.State.ACT1_COMPLETE, "autosave_enters_act1_complete")
+	await _unmount_main_session(session_c)
+
+	var session_d: GameSession = await _mount_session(fake)
+	assert_not_null(session_d, "autosave_session_d_mounts")
+	if session_d != null:
+		assert_eq(session_d.get_state(), GameSession.State.ACT1_COMPLETE, "remount_resumes_act1_complete")
+		var saves_before_endless: int = fake.saved_payloads.size()
+		assert_true(session_d.continue_endless(), "autosave_continue_endless_ok")
+		assert_gt(float(fake.saved_payloads.size()), float(saves_before_endless), "endless_autosaves")
+		await _pick_first_perk_if_pending(session_d, false)
+		_import_session_overrides(session_d, {"pending_act1_complete": true, "endless_mode": false})
+		var saves_before_nc: int = fake.saved_payloads.size()
+		assert_true(session_d.start_new_cycle(), "autosave_new_cycle_ok")
+		assert_gt(float(fake.saved_payloads.size()), float(saves_before_nc), "new_cycle_autosaves")
+		# Verify full pause flush triggers save.
+		var saves_before_pause: int = fake.saved_payloads.size()
+		fake.simulate_pause(true)
+		await process_frame
+		assert_gt(float(fake.saved_payloads.size()), float(saves_before_pause), "platform_pause_flushes_save")
+		fake.simulate_pause(false)
+		await process_frame
+	await _unmount_main_session(session_d)
+
+	# Portal/fake mode MUST NOT create user://save.json.
+	if not existed_before:
+		assert_false(FileAccess.file_exists(default_user_save), "fake_bridge_never_writes_user_save")
+	return true
+
+
+func test_accessibility_settings_live_effects_and_audio_bus() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.audio_enabled = true
+	var vp: SubViewport = await _mount_viewport_session(fake, Vector2i(1280, 720))
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "access_session_mounts")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var arena: SiphonRunArena = session.get_arena()
+	var camera: ArenaCamera = arena.get_node_or_null("ArenaCamera") as ArenaCamera
+	var rig: MiningRig = arena.get_mining_rig()
+	var station: StationHub = session.get_station_hub()
+	var presenter: OrbitalStrikePresenter = station.get_presenter()
+	var flash := station.get_node_or_null("%ImpactFlash") as ColorRect
+	var world_pivot := station.get_node_or_null("%WorldPivot") as Control
+
+	# 1. shake_scale = 0.0 zeroes ArenaCamera shake & OrbitalStrikePresenter shake; 1.0 keeps full shake.
+	assert_not_null(camera, "access_arena_camera_present")
+	session.set_shake_scale(0.0, false)
+	camera.add_trauma(0.95)
+	await process_frame
+	assert_eq(camera.get_trauma(), 0.0, "shake_scale_0_clears_camera_trauma")
+	assert_eq(camera.offset, Vector2.ZERO, "shake_scale_0_zero_camera_offset")
+	assert_eq(camera.rotation, 0.0, "shake_scale_0_zero_camera_rot")
+
+	session.set_shake_scale(1.0, false)
+	camera.add_trauma(0.95)
+	var shake_deadline: int = Time.get_ticks_msec() + 250
+	while camera.offset == Vector2.ZERO and Time.get_ticks_msec() < shake_deadline:
+		await process_frame
+	assert_gt(camera.get_trauma(), 0.1, "shake_scale_1_allows_trauma")
+	assert_true(camera.offset != Vector2.ZERO or not is_equal_approx(camera.rotation, 0.0), "shake_scale_1_displaces_camera")
+
+	# 2. OrbitalStrikePresenter shake_scale & reduced_flash (default false keeps peak > 0.2).
+	session.set_shake_scale(0.0, false)
+	session.set_reduced_flash(true, false)
+	presenter.set_auto_step_enabled(false)
+	assert_true(presenter.start_strike(0.0, 0.0, 0.05, 0.05, false), "access_strike_reduced_starts")
+	presenter.step_sequence(0.62)
+	presenter.step_sequence(0.40)
+	var reduced_flash_peak: float = flash.modulate.a
+	assert_lt(reduced_flash_peak, 0.2, "reduced_flash_lowers_impact_flash_below_0_2")
+	assert_gt(reduced_flash_peak, 0.0, "reduced_flash_stays_visibly_subtle")
+	var hs_wait: int = Time.get_ticks_msec() + 250
+	while presenter.is_hitstop_active() and Time.get_ticks_msec() < hs_wait:
+		await process_frame
+	presenter.step_sequence(0.10)
+	assert_eq(world_pivot.position, Vector2.ZERO, "shake_scale_0_zero_strike_pivot_offset")
+	assert_eq(world_pivot.rotation, 0.0, "shake_scale_0_zero_strike_pivot_rot")
+	presenter.cancel_strike()
+
+	# Restoring default reduced_flash=false & shake_scale=1.0 restores full flash (> 0.2) & shake.
+	session.set_shake_scale(1.0, false)
+	session.set_reduced_flash(false, false)
+	assert_true(presenter.start_strike(0.0, 0.0, 0.05, 0.05, false), "access_strike_full_starts")
+	presenter.step_sequence(0.62)
+	presenter.step_sequence(0.40)
+	assert_gt(flash.modulate.a, 0.2, "default_flash_peak_above_0_2")
+	presenter.cancel_strike()
+
+	# 3. MiningRig & StarCrystal (live + newly spawned) respect reduced_flash.
+	session.set_reduced_flash(true, false)
+	assert_true(rig.reduced_flash, "rig_receives_reduced_flash")
+	var existing_crystal: StarCrystal = arena.get_first_crystal()
+	assert_not_null(existing_crystal, "access_existing_crystal_present")
+	if existing_crystal != null:
+		assert_true(existing_crystal.reduced_flash, "live_crystal_receives_reduced_flash")
+	var spawned_crystal: StarCrystal = arena.spawn_crystal_at(Vector2(180.0, 0.0), 40.0, 3)
+	assert_true(spawned_crystal.reduced_flash, "new_crystal_inherits_reduced_flash")
+
+	# Measure crystal hit flash peak color delta under reduced_flash=true vs false.
+	var outer_body := spawned_crystal.get_node_or_null("CrystalVisual/OuterBody") as Polygon2D
+	var crystal_base_color: Color = outer_body.color if outer_body != null else Color.WHITE
+	spawned_crystal.apply_damage(1.0)
+	await process_frame
+	var reduced_delta: float = absf(outer_body.color.r - crystal_base_color.r) + absf(outer_body.color.g - crystal_base_color.g) + absf(outer_body.color.b - crystal_base_color.b)
+	session.set_reduced_flash(false, false)
+	assert_false(spawned_crystal.reduced_flash, "crystal_updates_when_reduced_flash_cleared")
+	spawned_crystal.apply_damage(1.0)
+	await process_frame
+	var normal_delta: float = absf(outer_body.color.r - crystal_base_color.r) + absf(outer_body.color.g - crystal_base_color.g) + absf(outer_body.color.b - crystal_base_color.b)
+	assert_lt(reduced_delta, normal_delta, "crystal_reduced_flash_softer_than_normal")
+
+	# 4. master_volume & muted drive AudioServer bus 0 cleanly (-80.0 floor, zero effects, exit restores).
+	if AudioServer.get_bus_count() > 0:
+		assert_eq(AudioServer.get_bus_effect_count(0), 0, "audio_bus_has_zero_effects_web_sample_safe")
+		session.set_master_volume(0.0, false)
+		var db_zero: float = AudioServer.get_bus_volume_db(0)
+		assert_true(is_finite(db_zero), "volume_zero_db_is_finite")
+		assert_eq(db_zero, -80.0, "volume_zero_db_floor_minus_80")
+		assert_true(session.is_audio_suppressed(), "volume_zero_suppresses_audio")
+		assert_true(AudioServer.is_bus_mute(0), "volume_zero_mutes_bus_0")
+
+		session.set_master_volume(0.5, false)
+		assert_false(session.is_audio_suppressed(), "volume_half_unmutes_when_not_muted")
+		assert_false(AudioServer.is_bus_mute(0), "bus_0_unmuted_at_half_volume")
+		assert_true(is_equal_approx(AudioServer.get_bus_volume_db(0), linear_to_db(0.5)), "bus_0_db_matches_linear_half")
+
+		session.set_muted(true, false)
+		assert_true(session.is_audio_suppressed(), "muted_true_suppresses_audio")
+		assert_true(AudioServer.is_bus_mute(0), "muted_true_mutes_bus_0")
+
+		# Portal mute / ad active cooperate without losing player mute setting.
+		session.set_muted(false, false)
+		fake.simulate_audio_enabled(false)
+		assert_true(session.is_audio_suppressed(), "portal_mute_suppresses_audio")
+		fake.simulate_audio_enabled(true)
+		assert_false(session.is_audio_suppressed(), "portal_unmute_restores_audio")
+		fake.simulate_ad_state("opened", "rewarded")
+		assert_true(session.is_audio_suppressed(), "ad_active_suppresses_audio")
+		fake.simulate_ad_state("closed", "rewarded")
+		assert_false(session.is_audio_suppressed(), "ad_close_restores_audio")
+
+		# Persist=true triggers save_progress().
+		var saves_before: int = fake.saved_payloads.size()
+		session.set_master_volume(0.7, true)
+		session.set_muted(true, true)
+		assert_gt(float(fake.saved_payloads.size()), float(saves_before), "settings_persist_saves")
+
+	presenter.set_auto_step_enabled(true)
+	await _unmount_viewport_session(vp)
+	if AudioServer.get_bus_count() > 0:
+		assert_eq(AudioServer.get_bus_volume_db(0), 0.0, "exit_tree_restores_bus_0_db")
+		assert_false(AudioServer.is_bus_mute(0), "exit_tree_restores_bus_0_unmuted")
+	return true
+
+
+func test_settings_overlay_ui_zero_esc_pause_and_turbo_sync() -> bool:
+	var fake := FakePlatformBridge.new()
+	fake.device_type = "mobile"
+	fake.audio_enabled = true
+	var vp: SubViewport = await _mount_viewport_session(fake, Vector2i(1280, 720))
+	var session := vp.get_child(0) as GameSession
+	assert_not_null(session, "settings_ui_session_mounts")
+	if session == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	var hud: SiphonRunHud = session.get_hud()
+	var station: StationHub = session.get_station_hub()
+	var toast: NarrativeToast = session.get_narrative_toast()
+	var arena: SiphonRunArena = session.get_arena()
+	var rig: MiningRig = arena.get_mining_rig()
+	var overlay: SettingsOverlay = session.get_settings_overlay()
+	assert_not_null(overlay, "main_scene_has_settings_overlay")
+	if overlay == null:
+		await _unmount_viewport_session(vp)
+		return true
+
+	# Layer ordering & entry buttons.
+	assert_eq(overlay.layer, 11, "settings_overlay_layer_11")
+	assert_gt(float(overlay.layer), float(hud.layer), "settings_layer_above_hud_10")
+	assert_false(overlay.is_overlay_visible(), "settings_hidden_initially")
+	assert_not_null(hud.get_settings_button(), "hud_has_settings_button")
+	assert_not_null(station.get_settings_button(), "station_has_settings_button")
+
+	# Mobile touch on HUD SettingsButton opens Settings without steering MiningRig,
+	# pauses timer, stops gameplay, hides NarrativeToast, and MUST NOT show PAUSED portal banner!
+	assert_true(toast.is_toast_visible(), "toast_visible_before_settings_open")
+	var stop_before: int = fake.gameplay_stop_count
+	var start_before: int = fake.gameplay_start_count
+	var pause_overlay := hud.get_hud_root().get_node_or_null("%PauseOverlay") as Control
+	var pos_before_touch: Vector2 = rig.global_position
+	var set_btn_center: Vector2 = hud.get_settings_button().get_global_rect().get_center()
+	var touch_down := InputEventScreenTouch.new()
+	touch_down.index = 0
+	touch_down.pressed = true
+	touch_down.position = set_btn_center
+	vp.push_input(touch_down)
+	for _i: int in range(6):
+		await physics_frame
+	var touch_up := InputEventScreenTouch.new()
+	touch_up.index = 0
+	touch_up.pressed = false
+	touch_up.position = set_btn_center
+	vp.push_input(touch_up)
+	await physics_frame
+	await process_frame
+	assert_lt(rig.global_position.distance_to(pos_before_touch), 1.0, "mobile_touch_on_set_button_does_not_steer_rig")
+	assert_true(session.is_settings_open(), "hud_set_opens_settings")
+	assert_true(overlay.is_overlay_visible(), "settings_overlay_visible_when_open")
+	assert_false(toast.is_toast_visible(), "settings_hides_narrative_toast")
+	assert_false(pause_overlay.visible, "settings_does_not_show_portal_paused_banner")
+	assert_eq(fake.gameplay_stop_count, stop_before + 1, "settings_open_in_run_notifies_gameplay_stop")
+	var time_before_open: float = arena.get_time_remaining()
+	for _i: int in range(6):
+		await physics_frame
+	assert_eq(arena.get_time_remaining(), time_before_open, "settings_pauses_siphon_run_timer")
+	assert_eq(vp.gui_get_focus_owner(), overlay.get_close_button(), "settings_focuses_close_button")
+	assert_eq(_has_clean_visible_copy(overlay.get_overlay_root()), 0, "settings_clean_copy_no_esc_emoji_credits")
+	assert_true(overlay.get_turbo_button().disabled, "settings_turbo_locked_before_3_strikes")
+	assert_true(overlay.get_turbo_button().text.contains("0/3"), "settings_turbo_shows_0_of_3")
+
+	# Exercise live UI controls inside SettingsOverlay.
+	var saves_before_ui: int = fake.saved_payloads.size()
+	overlay.get_shake_slider().value = 0.25
+	overlay.get_shake_slider().drag_ended.emit(true)
+	overlay.get_flash_button().pressed.emit()
+	overlay.get_volume_slider().value = 0.5
+	overlay.get_volume_slider().drag_ended.emit(true)
+	overlay.get_mute_button().pressed.emit()
+	await process_frame
+	assert_true(is_equal_approx(session.get_economy_state().settings_shake_scale, 0.25), "ui_shake_slider_updates_economy")
+	assert_true(session.get_economy_state().settings_reduced_flash, "ui_flash_button_enables_reduced_flash")
+	assert_true(is_equal_approx(session.get_economy_state().settings_master_volume, 0.5), "ui_volume_slider_updates_economy")
+	assert_true(session.get_economy_state().settings_muted, "ui_mute_button_mutes")
+	assert_gt(float(fake.saved_payloads.size()), float(saves_before_ui), "ui_settings_changes_persist")
+
+	# Platform pause takes precedence over SettingsOverlay, then returns cleanly to Settings!
+	fake.simulate_pause(true)
+	await process_frame
+	assert_true(pause_overlay.visible, "platform_pause_shows_pause_overlay_over_settings")
+	assert_false(overlay.is_overlay_visible(), "platform_pause_hides_settings_overlay_temporarily")
+	assert_true(session.is_settings_open(), "platform_pause_keeps_settings_open_flag")
+	fake.simulate_pause(false)
+	await process_frame
+	assert_false(pause_overlay.visible, "platform_resume_hides_pause_overlay")
+	assert_true(overlay.is_overlay_visible(), "platform_resume_restores_settings_overlay")
+	assert_eq(arena.get_time_remaining(), time_before_open, "platform_resume_still_paused_by_settings")
+
+	# Ad open/close takes precedence over SettingsOverlay identically!
+	fake.simulate_ad_state("opened", "rewarded")
+	await process_frame
+	assert_false(overlay.is_overlay_visible(), "ad_hides_settings_overlay_temporarily")
+	fake.simulate_ad_state("closed", "rewarded")
+	await process_frame
+	assert_true(overlay.is_overlay_visible(), "ad_close_restores_settings_overlay")
+
+	# Close via UI CLOSE button -> resumes run timer & gameplay_start!
+	overlay.get_close_button().pressed.emit()
+	await process_frame
+	assert_false(session.is_settings_open(), "close_button_closes_settings")
+	assert_false(overlay.is_overlay_visible(), "close_button_hides_overlay")
+	assert_eq(fake.gameplay_start_count, start_before + 1, "settings_close_in_run_notifies_gameplay_start")
+	for _i: int in range(4):
+		await physics_frame
+	assert_lt(arena.get_time_remaining(), time_before_open, "settings_close_resumes_run_timer")
+
+	# StationHub cooperation: UpgradePanel preserved, underlying buttons disabled, focus restored,
+	# Turbo Strike two-way synced after unlock, and blocked during ORBITAL_STRIKE!
+	session.request_manual_warp()
+	await process_frame
+	_import_session_overrides(session, {
+		"aether_energy": 60,
+		"strikes_fired_count": 3,
+		"turbo_strike_unlocked": true,
+		"turbo_strike_enabled": false,
+	})
+	station.open_upgrade_panel()
+	await process_frame
+	var focus_before_station_set: Control = vp.gui_get_focus_owner()
+	station.get_settings_button().pressed.emit()
+	await process_frame
+	assert_true(session.is_settings_open(), "station_set_opens_settings")
+	assert_true(station.get_upgrade_panel().visible, "settings_preserves_open_upgrade_panel")
+	assert_true(station.get_launch_run_button().disabled, "settings_disables_station_launch")
+	assert_true(station.get_upgrades_button().disabled, "settings_disables_station_upgrades")
+	assert_false(overlay.get_turbo_button().disabled, "settings_turbo_unlocked_after_3")
+	overlay.get_turbo_button().pressed.emit()
+	await process_frame
+	assert_true(session.is_turbo_strike_enabled(), "settings_turbo_toggle_enables_turbo")
+	assert_true(session.get_economy_state().settings_turbo_strike, "settings_turbo_toggle_persists_pref")
+	assert_true(station.get_turbo_toggle_button().text.contains("ON"), "station_turbo_button_synced_on")
+	overlay.get_close_button().pressed.emit()
+	await process_frame
+	assert_eq(vp.gui_get_focus_owner(), focus_before_station_set, "settings_close_restores_previous_station_focus")
+	assert_false(station.get_launch_run_button().disabled, "settings_close_reenables_station_launch")
+	station.close_upgrade_panel(false)
+
+	# Flip StationHub Turbo button OFF -> Settings reflects OFF when reopened.
+	station.get_turbo_toggle_button().toggled.emit(false)
+	await process_frame
+	assert_false(session.is_turbo_strike_enabled(), "station_turbo_turns_off")
+	station.get_settings_button().pressed.emit()
+	await process_frame
+	assert_true(overlay.get_turbo_button().text.contains("OFF"), "settings_turbo_synced_off")
+	overlay.get_close_button().pressed.emit()
+	await process_frame
+
+	# Blocked during ORBITAL_STRIKE.
+	station.get_presenter().set_auto_step_enabled(false)
+	assert_true(session.fire_orbital_strike(15), "settings_strike_guard_fires")
+	assert_true(station.get_settings_button().disabled, "station_set_disabled_during_strike")
+	assert_false(session.open_settings(), "open_settings_blocked_during_strike")
+	await _finish_active_strike(session)
+	station.get_presenter().set_auto_step_enabled(true)
+
+	# Works cleanly during PERK_DRAFT & ACT1_COMPLETE too (without loosening set_turbo_strike_enabled guards).
+	_import_session_overrides(session, {
+		"pending_perk_drafts": 1,
+		"current_draft_options": [PerkCatalog.ID_CRYSTAL_FOREST, PerkCatalog.ID_ION_AURORA, PerkCatalog.ID_SHOCKWAVE_VENT] as Array[String],
+	})
+	await process_frame
+	assert_eq(session.get_state(), GameSession.State.PERK_DRAFT, "settings_in_perk_draft")
+	assert_false(station.get_settings_button().disabled, "settings_button_available_in_perk_draft")
+	station.get_settings_button().pressed.emit()
+	await process_frame
+	assert_true(session.is_settings_open(), "settings_opens_over_perk_draft")
+	assert_true(station.get_perk_draft_overlay().visible, "perk_draft_preserved_under_settings")
+	overlay.get_close_button().pressed.emit()
+	await process_frame
+	assert_false(session.is_settings_open(), "settings_closes_back_to_perk_draft")
+
+	await _unmount_viewport_session(vp)
 	return true
 
 
