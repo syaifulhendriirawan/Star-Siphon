@@ -1,0 +1,143 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/station/act1_complete_overlay.gd" id="1_act1_overlay"]
+[ext_resource type="PackedScene" path="res://scenes/ui/dr_nara_portrait.tscn" id="2_portrait"]
+
+[node name="Act1CompleteOverlay" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 0
+offset_right = 680.0
+offset_bottom = 260.0
+mouse_filter = 0
+script = ExtResource("1_act1_overlay")
+
+[node name="CenterWrap" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="CardPanel" type="PanelContainer" parent="CenterWrap"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(340, 0)
+layout_mode = 2
+mouse_filter = 0
+theme_type_variation = &"Act1CardPanel"
+
+[node name="CardVBox" type="VBoxContainer" parent="CenterWrap/CardPanel"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="TitleLabel" type="Label" parent="CenterWrap/CardPanel/CardVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"Act1TitleLabel"
+text = "ACT 1 COMPLETE"
+horizontal_alignment = 1
+
+[node name="StatsGrid" type="GridContainer" parent="CenterWrap/CardPanel/CardVBox"]
+layout_mode = 2
+theme_override_constants/h_separation = 24
+theme_override_constants/v_separation = 4
+columns = 2
+
+[node name="EarthStatLabel" type="Label" parent="CenterWrap/CardPanel/CardVBox/StatsGrid"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Act1StatLabel"
+text = "Earth: 37.5%"
+horizontal_alignment = 1
+
+[node name="NebulaStatLabel" type="Label" parent="CenterWrap/CardPanel/CardVBox/StatsGrid"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Act1StatLabel"
+text = "Depleted: 45.0%"
+horizontal_alignment = 1
+
+[node name="LegacyStatLabel" type="Label" parent="CenterWrap/CardPanel/CardVBox/StatsGrid"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Act1StatLabel"
+text = "Legacy: 12"
+horizontal_alignment = 1
+
+[node name="BiomesStatLabel" type="Label" parent="CenterWrap/CardPanel/CardVBox/StatsGrid"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Act1StatLabel"
+text = "Biomes: 1/2"
+horizontal_alignment = 1
+
+[node name="NarrationPanel" type="PanelContainer" parent="CenterWrap/CardPanel/CardVBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"Act1NarrationPanel"
+
+[node name="NarrationHBox" type="HBoxContainer" parent="CenterWrap/CardPanel/CardVBox/NarrationPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="DrNaraPortrait" parent="CenterWrap/CardPanel/CardVBox/NarrationPanel/NarrationHBox" instance=ExtResource("2_portrait")]
+custom_minimum_size = Vector2(48, 48)
+layout_mode = 2
+size_flags_vertical = 4
+
+[node name="NarrationVBox" type="VBoxContainer" parent="CenterWrap/CardPanel/CardVBox/NarrationPanel/NarrationHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="SpeakerLabel" type="Label" parent="CenterWrap/CardPanel/CardVBox/NarrationPanel/NarrationHBox/NarrationVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"NarrativeSpeakerLabel"
+text = "DR. NARA"
+
+[node name="LineLabel" type="Label" parent="CenterWrap/CardPanel/CardVBox/NarrationPanel/NarrationHBox/NarrationVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"NarrativeLineLabel"
+text = "Earth glows again, yet the nebula fades pale."
+autowrap_mode = 3
+
+[node name="ActionsBox" type="BoxContainer" parent="CenterWrap/CardPanel/CardVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="ContinueEndlessButton" type="Button" parent="CenterWrap/CardPanel/CardVBox/ActionsBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(180, 40)
+layout_mode = 2
+theme_type_variation = &"Act1ActionButton"
+text = "CONTINUE ENDLESS"
+
+[node name="NewCycleButton" type="Button" parent="CenterWrap/CardPanel/CardVBox/ActionsBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(138, 40)
+layout_mode = 2
+theme_type_variation = &"Act1ActionButton"
+text = "NEW CYCLE"
+
+[node name="SteamButton" type="Button" parent="CenterWrap/CardPanel/CardVBox/ActionsBox"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(142, 40)
+layout_mode = 2
+theme_type_variation = &"Act1ActionButton"
+text = "STEAM PAGE"

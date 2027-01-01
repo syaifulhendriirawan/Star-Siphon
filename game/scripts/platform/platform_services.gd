@@ -106,6 +106,12 @@ func is_external_links_allowed() -> bool:
 	return _bridge.is_external_links_allowed()
 
 
+func open_external_url(url: String) -> bool:
+	if _bridge == null or not is_external_links_allowed():
+		return false
+	return _bridge.open_external_url(url)
+
+
 func _create_default_bridge() -> PlatformBridge:
 	return LocalPlatformBridge.new()
 

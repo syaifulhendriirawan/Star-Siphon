@@ -59,3 +59,7 @@ func is_audio_enabled() -> bool:
 
 func is_external_links_allowed() -> bool:
 	return true
+
+
+func open_external_url(_url: String) -> bool:
+	return false

@@ -24,6 +24,8 @@ var turbo_strike_enabled: bool = false
 var planet_restoration: float = 0.0
 var nebula_depletion: float = 0.0
 var endless_mode: bool = false
+var pending_act1_complete: bool = false
+var pending_act1_is_repeat: bool = false
 
 # --- Permanent State (retained 100% across Blackouts) ---
 var legacy_points: int = 0
@@ -273,30 +275,63 @@ func record_peak_restoration() -> void:
 
 func apply_quota_credit(credit: int) -> Array[Dictionary]:
 	var completions: Array[Dictionary] = []
-	var remaining_credit: int = maxi(0, credit)
 	var resonance_lvl: int = get_upgrade_level(UpgradeCatalog.ID_LEGACY_RESONANCE_GAIN)
-	while remaining_credit > 0:
-		var q_needed: int = _get_needed_for_quota(quota_paid, quota_target)
-		if q_needed <= 0:
-			_advance_quota_slot()
-			continue
-		if remaining_credit < q_needed:
-			quota_paid += remaining_credit
-			remaining_credit = 0
-			break
-		remaining_credit -= q_needed
-		var completed_index: int = quota_index
-		var legacy_gained: int = UpgradeCatalog.get_legacy_reward(completed_index, resonance_lvl)
-		legacy_points += legacy_gained
-		_advance_quota_slot()
-		runs_remaining = UpgradeCatalog.RUNS_PER_QUOTA
-		extra_run_ad_used = false
-		completions.append({
-			"quota_index": completed_index,
-			"legacy_gained": legacy_gained,
-		})
+	for step: Dictionary in _step_quota_credit(credit, quota_index, quota_paid):
+		quota_index = int(step["next_index"])
+		quota_paid = int(step["next_paid"])
+		quota_target = int(step["next_target"])
+		if int(step["slice_credit"]) > 0 and bool(step["completed"]):
+			var completed_index: int = int(step["quota_index"])
+			var legacy_gained: int = UpgradeCatalog.get_legacy_reward(completed_index, resonance_lvl)
+			legacy_points += legacy_gained
+			runs_remaining = UpgradeCatalog.RUNS_PER_QUOTA
+			extra_run_ad_used = false
+			completions.append({
+				"quota_index": completed_index,
+				"legacy_gained": legacy_gained,
+			})
 	record_peak_restoration()
 	return completions
+
+
+func would_complete_quota(credit: int, target_quota_index: int) -> bool:
+	if endless_mode or target_quota_index < 1 or quota_index > target_quota_index:
+		return false
+	for step: Dictionary in _step_quota_credit(credit, quota_index, quota_paid, target_quota_index):
+		if int(step["quota_index"]) == target_quota_index and bool(step["completed"]):
+			return true
+	return false
+
+
+func has_seen_narrative(beat_id: String) -> bool:
+	return not beat_id.is_empty() and seen_narrative_beats.has(beat_id)
+
+
+func mark_narrative_seen(beat_id: String) -> bool:
+	if not NarrativeCatalog.has_beat(beat_id) or seen_narrative_beats.has(beat_id):
+		return false
+	seen_narrative_beats.append(beat_id)
+	return true
+
+
+func mark_act1_quota_completed() -> bool:
+	if endless_mode:
+		return false
+	var newly_completed: bool = not act1_completed
+	pending_act1_is_repeat = act1_completed
+	act1_completed = true
+	pending_act1_complete = true
+	return newly_completed
+
+
+func start_endless_mode() -> void:
+	endless_mode = true
+	pending_act1_complete = false
+	pending_act1_is_repeat = false
+
+
+func start_new_cycle() -> void:
+	reset_cycle_for_blackout()
 
 
 func reset_cycle_for_blackout() -> void:
@@ -318,6 +353,8 @@ func reset_cycle_for_blackout() -> void:
 	planet_restoration = 0.0
 	nebula_depletion = 0.0
 	endless_mode = false
+	pending_act1_complete = false
+	pending_act1_is_repeat = false
 
 
 func to_save_dict() -> Dictionary:
@@ -347,6 +384,8 @@ func to_save_dict() -> Dictionary:
 			"planet_restoration": planet_restoration,
 			"nebula_depletion": nebula_depletion,
 			"endless_mode": endless_mode,
+			"pending_act1_complete": pending_act1_complete,
+			"pending_act1_is_repeat": pending_act1_is_repeat,
 		},
 		"permanent": {
 			"legacy_points": legacy_points,
@@ -395,6 +434,8 @@ func from_save_dict(data: Dictionary) -> bool:
 	planet_restoration = clampf(_read_float(cycle, "planet_restoration", 0.0), 0.0, 1.0)
 	nebula_depletion = clampf(_read_float(cycle, "nebula_depletion", 0.0), 0.0, 1.0)
 	endless_mode = _read_bool(cycle, "endless_mode", false)
+	pending_act1_complete = _read_bool(cycle, "pending_act1_complete", false)
+	pending_act1_is_repeat = _read_bool(cycle, "pending_act1_is_repeat", false)
 
 	legacy_points = maxi(0, _read_int(permanent, "legacy_points", 0))
 	_load_clamped_levels(permanent.get("legacy_upgrade_levels", {}), UpgradeCatalog.LEGACY_IDS, legacy_upgrade_levels)
@@ -403,46 +444,83 @@ func from_save_dict(data: Dictionary) -> bool:
 	best_restoration_pct = clampf(_read_float(permanent, "best_restoration_pct", 0.0), 0.0, 1.0)
 	record_peak_restoration()
 	act1_completed = _read_bool(permanent, "act1_completed", false)
-	seen_narrative_beats = _read_string_array(permanent.get("seen_narrative_beats", []))
+	if endless_mode:
+		pending_act1_complete = false
+		pending_act1_is_repeat = false
+	elif pending_act1_complete:
+		act1_completed = true
+		endless_mode = false
+	else:
+		pending_act1_is_repeat = false
+	seen_narrative_beats = _read_valid_narrative_beats(permanent.get("seen_narrative_beats", []))
 	return true
 
 
 func _compute_world_gains_for_credit(credit: int) -> Vector2:
 	var glow_mult: float = get_glow_spread_mult()
-	var remaining_credit: int = maxi(0, credit)
-	var sim_index: int = quota_index
-	var sim_paid: int = quota_paid
-	var sim_target: int = quota_target
 	var rest_gain: float = 0.0
 	var depl_gain: float = 0.0
-	while remaining_credit > 0:
-		var q_needed: int = _get_needed_for_quota(sim_paid, sim_target)
-		if q_needed <= 0:
-			sim_index += 1
-			sim_paid = 0
-			sim_target = UpgradeCatalog.get_quota_target(sim_index)
+	for step: Dictionary in _step_quota_credit(credit, quota_index, quota_paid):
+		var slice_credit: int = int(step["slice_credit"])
+		if slice_credit <= 0:
 			continue
-		var slice_credit: int = mini(remaining_credit, q_needed)
-		var q_fraction: float = float(slice_credit) / float(maxi(1, sim_target))
+		var q_fraction: float = float(slice_credit) / float(maxi(1, int(step["quota_target"])))
 		rest_gain += q_fraction * UpgradeCatalog.RESTORATION_PER_QUOTA * glow_mult
 		depl_gain += q_fraction * UpgradeCatalog.DEPLETION_PER_QUOTA * glow_mult
-		remaining_credit -= slice_credit
-		sim_paid += slice_credit
-		if sim_paid >= sim_target:
-			sim_index += 1
-			sim_paid = 0
-			sim_target = UpgradeCatalog.get_quota_target(sim_index)
 	return Vector2(rest_gain, depl_gain)
 
 
-func _get_needed_for_quota(paid: int, target: int) -> int:
-	return maxi(0, target - paid)
-
-
-func _advance_quota_slot() -> void:
-	quota_index += 1
-	quota_paid = 0
-	quota_target = UpgradeCatalog.get_quota_target(quota_index)
+func _step_quota_credit(
+	credit: int,
+	start_index: int,
+	start_paid: int,
+	stop_after_index: int = -1
+) -> Array[Dictionary]:
+	var steps: Array[Dictionary] = []
+	var remaining_credit: int = maxi(0, credit)
+	var sim_index: int = maxi(1, start_index)
+	var sim_paid: int = maxi(0, start_paid)
+	var sim_target: int = UpgradeCatalog.get_quota_target(sim_index)
+	while remaining_credit > 0:
+		if stop_after_index > 0 and sim_index > stop_after_index:
+			break
+		var q_needed: int = maxi(0, sim_target - sim_paid)
+		if q_needed <= 0:
+			var adv_index: int = sim_index + 1
+			var adv_target: int = UpgradeCatalog.get_quota_target(adv_index)
+			steps.append({
+				"quota_index": sim_index,
+				"slice_credit": 0,
+				"quota_target": sim_target,
+				"completed": true,
+				"next_index": adv_index,
+				"next_paid": 0,
+				"next_target": adv_target,
+			})
+			sim_index = adv_index
+			sim_paid = 0
+			sim_target = adv_target
+			continue
+		var slice_credit: int = mini(remaining_credit, q_needed)
+		remaining_credit -= slice_credit
+		var new_paid: int = sim_paid + slice_credit
+		var completed: bool = new_paid >= sim_target
+		var next_index: int = sim_index + 1 if completed else sim_index
+		var next_paid: int = 0 if completed else new_paid
+		var next_target: int = UpgradeCatalog.get_quota_target(next_index)
+		steps.append({
+			"quota_index": sim_index,
+			"slice_credit": slice_credit,
+			"quota_target": sim_target,
+			"completed": completed,
+			"next_index": next_index,
+			"next_paid": next_paid,
+			"next_target": next_target,
+		})
+		sim_index = next_index
+		sim_paid = next_paid
+		sim_target = next_target
+	return steps
 
 
 func _load_clamped_levels(raw: Variant, ids: Array[String], target: Dictionary[String, int]) -> void:
@@ -515,6 +593,14 @@ func _read_perk_rng_state(cycle: Dictionary) -> void:
 		_perk_rng.state = int(raw_state)
 		return
 	_perk_rng.seed = PerkCatalog.DEFAULT_PERK_RNG_SEED
+
+
+func _read_valid_narrative_beats(raw: Variant) -> Array[String]:
+	var result: Array[String] = []
+	for beat_id: String in _read_string_array(raw):
+		if NarrativeCatalog.has_beat(beat_id) and not result.has(beat_id):
+			result.append(beat_id)
+	return result
 
 
 func _read_string_array(raw: Variant) -> Array[String]:
