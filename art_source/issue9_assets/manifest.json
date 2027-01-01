@@ -1,0 +1,662 @@
+{
+  "world_atlas": {
+    "path": "game/assets/atlases/world_atlas.png",
+    "size": [
+      512,
+      256
+    ],
+    "pad": 2,
+    "count": 16,
+    "sprites": {
+      "crystal_crack_overlay": {
+        "id": "crystal_crack_overlay",
+        "file": "world/crystal_crack_overlay.png",
+        "category": "star_crystal",
+        "pivot": [
+          24,
+          24
+        ],
+        "x": 332,
+        "y": 132,
+        "w": 48,
+        "h": 48
+      },
+      "crystal_large_a": {
+        "id": "crystal_large_a",
+        "file": "world/crystal_large_a.png",
+        "category": "star_crystal",
+        "pivot": [
+          32,
+          32
+        ],
+        "x": 260,
+        "y": 2,
+        "w": 64,
+        "h": 64
+      },
+      "crystal_large_b": {
+        "id": "crystal_large_b",
+        "file": "world/crystal_large_b.png",
+        "category": "star_crystal",
+        "pivot": [
+          32,
+          32
+        ],
+        "x": 326,
+        "y": 2,
+        "w": 64,
+        "h": 64
+      },
+      "crystal_normal_a": {
+        "id": "crystal_normal_a",
+        "file": "world/crystal_normal_a.png",
+        "category": "star_crystal",
+        "pivot": [
+          24,
+          24
+        ],
+        "x": 382,
+        "y": 132,
+        "w": 48,
+        "h": 48
+      },
+      "crystal_normal_b": {
+        "id": "crystal_normal_b",
+        "file": "world/crystal_normal_b.png",
+        "category": "star_crystal",
+        "pivot": [
+          24,
+          24
+        ],
+        "x": 432,
+        "y": 132,
+        "w": 48,
+        "h": 48
+      },
+      "pulsar_chevron_tile": {
+        "id": "pulsar_chevron_tile",
+        "file": "world/pulsar_chevron_tile.png",
+        "category": "hazard",
+        "tileable": true,
+        "x": 392,
+        "y": 2,
+        "w": 64,
+        "h": 64
+      },
+      "rig_hard_left": {
+        "id": "rig_hard_left",
+        "file": "world/rig_hard_left.png",
+        "category": "mining_rig",
+        "pivot": [
+          32,
+          32
+        ],
+        "x": 2,
+        "y": 132,
+        "w": 64,
+        "h": 64
+      },
+      "rig_hard_right": {
+        "id": "rig_hard_right",
+        "file": "world/rig_hard_right.png",
+        "category": "mining_rig",
+        "pivot": [
+          32,
+          32
+        ],
+        "x": 68,
+        "y": 132,
+        "w": 64,
+        "h": 64
+      },
+      "rig_neutral": {
+        "id": "rig_neutral",
+        "file": "world/rig_neutral.png",
+        "category": "mining_rig",
+        "pivot": [
+          32,
+          32
+        ],
+        "x": 134,
+        "y": 132,
+        "w": 64,
+        "h": 64
+      },
+      "rig_tilt_left": {
+        "id": "rig_tilt_left",
+        "file": "world/rig_tilt_left.png",
+        "category": "mining_rig",
+        "pivot": [
+          32,
+          32
+        ],
+        "x": 200,
+        "y": 132,
+        "w": 64,
+        "h": 64
+      },
+      "rig_tilt_right": {
+        "id": "rig_tilt_right",
+        "file": "world/rig_tilt_right.png",
+        "category": "mining_rig",
+        "pivot": [
+          32,
+          32
+        ],
+        "x": 266,
+        "y": 132,
+        "w": 64,
+        "h": 64
+      },
+      "shard_glint_a": {
+        "id": "shard_glint_a",
+        "file": "world/shard_glint_a.png",
+        "category": "star_shard",
+        "pivot": [
+          12,
+          12
+        ],
+        "x": 70,
+        "y": 198,
+        "w": 24,
+        "h": 24
+      },
+      "shard_glint_b": {
+        "id": "shard_glint_b",
+        "file": "world/shard_glint_b.png",
+        "category": "star_shard",
+        "pivot": [
+          12,
+          12
+        ],
+        "x": 96,
+        "y": 198,
+        "w": 24,
+        "h": 24
+      },
+      "station_aether_relay": {
+        "id": "station_aether_relay",
+        "file": "world/station_aether_relay.png",
+        "category": "station",
+        "pivot": [
+          128,
+          64
+        ],
+        "emitter_anchor_px": [
+          128,
+          114
+        ],
+        "x": 2,
+        "y": 2,
+        "w": 256,
+        "h": 128
+      },
+      "thruster_normal": {
+        "id": "thruster_normal",
+        "file": "world/thruster_normal.png",
+        "category": "thruster",
+        "pivot": [
+          16,
+          2
+        ],
+        "x": 2,
+        "y": 198,
+        "w": 32,
+        "h": 32
+      },
+      "thruster_overdrive": {
+        "id": "thruster_overdrive",
+        "file": "world/thruster_overdrive.png",
+        "category": "thruster",
+        "pivot": [
+          16,
+          2
+        ],
+        "x": 36,
+        "y": 198,
+        "w": 32,
+        "h": 32
+      }
+    }
+  },
+  "ui_atlas": {
+    "path": "game/assets/atlases/ui_atlas.png",
+    "size": [
+      256,
+      512
+    ],
+    "pad": 2,
+    "count": 46,
+    "sprites": {
+      "bar_bg_9s": {
+        "id": "bar_bg_9s",
+        "file": "ui/bar_bg_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 6,
+        "x": 104,
+        "y": 254,
+        "w": 32,
+        "h": 16
+      },
+      "bar_fill_amber_9s": {
+        "id": "bar_fill_amber_9s",
+        "file": "ui/bar_fill_amber_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 6,
+        "x": 138,
+        "y": 254,
+        "w": 32,
+        "h": 16
+      },
+      "bar_fill_cyan_9s": {
+        "id": "bar_fill_cyan_9s",
+        "file": "ui/bar_fill_cyan_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 6,
+        "x": 172,
+        "y": 254,
+        "w": 32,
+        "h": 16
+      },
+      "bar_fill_red_9s": {
+        "id": "bar_fill_red_9s",
+        "file": "ui/bar_fill_red_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 6,
+        "x": 206,
+        "y": 254,
+        "w": 32,
+        "h": 16
+      },
+      "btn_accent_hover_9s": {
+        "id": "btn_accent_hover_9s",
+        "file": "ui/btn_accent_hover_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 10,
+        "x": 52,
+        "y": 68,
+        "w": 48,
+        "h": 32
+      },
+      "btn_accent_normal_9s": {
+        "id": "btn_accent_normal_9s",
+        "file": "ui/btn_accent_normal_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 10,
+        "x": 102,
+        "y": 68,
+        "w": 48,
+        "h": 32
+      },
+      "btn_disabled_9s": {
+        "id": "btn_disabled_9s",
+        "file": "ui/btn_disabled_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 10,
+        "x": 152,
+        "y": 68,
+        "w": 48,
+        "h": 32
+      },
+      "btn_hover_9s": {
+        "id": "btn_hover_9s",
+        "file": "ui/btn_hover_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 10,
+        "x": 202,
+        "y": 68,
+        "w": 48,
+        "h": 32
+      },
+      "btn_normal_9s": {
+        "id": "btn_normal_9s",
+        "file": "ui/btn_normal_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 10,
+        "x": 2,
+        "y": 118,
+        "w": 48,
+        "h": 32
+      },
+      "btn_pressed_9s": {
+        "id": "btn_pressed_9s",
+        "file": "ui/btn_pressed_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 10,
+        "x": 52,
+        "y": 118,
+        "w": 48,
+        "h": 32
+      },
+      "icon_aether": {
+        "id": "icon_aether",
+        "file": "ui/icon_aether.png",
+        "category": "icon_hud",
+        "x": 102,
+        "y": 118,
+        "w": 32,
+        "h": 32
+      },
+      "icon_heat": {
+        "id": "icon_heat",
+        "file": "ui/icon_heat.png",
+        "category": "icon_hud",
+        "x": 136,
+        "y": 118,
+        "w": 32,
+        "h": 32
+      },
+      "icon_legacy": {
+        "id": "icon_legacy",
+        "file": "ui/icon_legacy.png",
+        "category": "icon_hud",
+        "x": 170,
+        "y": 118,
+        "w": 32,
+        "h": 32
+      },
+      "icon_orbital_beam": {
+        "id": "icon_orbital_beam",
+        "file": "ui/icon_orbital_beam.png",
+        "category": "icon_hud",
+        "x": 204,
+        "y": 118,
+        "w": 32,
+        "h": 32
+      },
+      "icon_perk_crystal_forest": {
+        "id": "icon_perk_crystal_forest",
+        "file": "ui/icon_perk_crystal_forest.png",
+        "category": "icon_perk",
+        "x": 2,
+        "y": 152,
+        "w": 32,
+        "h": 32
+      },
+      "icon_perk_emergency_warp_boost": {
+        "id": "icon_perk_emergency_warp_boost",
+        "file": "ui/icon_perk_emergency_warp_boost.png",
+        "category": "icon_perk",
+        "x": 36,
+        "y": 152,
+        "w": 32,
+        "h": 32
+      },
+      "icon_perk_ion_aurora": {
+        "id": "icon_perk_ion_aurora",
+        "file": "ui/icon_perk_ion_aurora.png",
+        "category": "icon_perk",
+        "x": 70,
+        "y": 152,
+        "w": 32,
+        "h": 32
+      },
+      "icon_perk_magnetic_surge": {
+        "id": "icon_perk_magnetic_surge",
+        "file": "ui/icon_perk_magnetic_surge.png",
+        "category": "icon_perk",
+        "x": 104,
+        "y": 152,
+        "w": 32,
+        "h": 32
+      },
+      "icon_perk_overcharge_chain": {
+        "id": "icon_perk_overcharge_chain",
+        "file": "ui/icon_perk_overcharge_chain.png",
+        "category": "icon_perk",
+        "x": 138,
+        "y": 152,
+        "w": 32,
+        "h": 32
+      },
+      "icon_perk_shockwave_vent": {
+        "id": "icon_perk_shockwave_vent",
+        "file": "ui/icon_perk_shockwave_vent.png",
+        "category": "icon_perk",
+        "x": 172,
+        "y": 152,
+        "w": 32,
+        "h": 32
+      },
+      "icon_pulsar_warning": {
+        "id": "icon_pulsar_warning",
+        "file": "ui/icon_pulsar_warning.png",
+        "category": "icon_hud",
+        "x": 206,
+        "y": 152,
+        "w": 32,
+        "h": 32
+      },
+      "icon_settings": {
+        "id": "icon_settings",
+        "file": "ui/icon_settings.png",
+        "category": "icon_hud",
+        "x": 2,
+        "y": 186,
+        "w": 32,
+        "h": 32
+      },
+      "icon_shield": {
+        "id": "icon_shield",
+        "file": "ui/icon_shield.png",
+        "category": "icon_hud",
+        "x": 36,
+        "y": 186,
+        "w": 32,
+        "h": 32
+      },
+      "icon_star_shard": {
+        "id": "icon_star_shard",
+        "file": "ui/icon_star_shard.png",
+        "category": "icon_hud",
+        "x": 70,
+        "y": 186,
+        "w": 32,
+        "h": 32
+      },
+      "icon_turbo": {
+        "id": "icon_turbo",
+        "file": "ui/icon_turbo.png",
+        "category": "icon_hud",
+        "x": 104,
+        "y": 186,
+        "w": 32,
+        "h": 32
+      },
+      "icon_upg_bio_glow_spread": {
+        "id": "icon_upg_bio_glow_spread",
+        "file": "ui/icon_upg_bio_glow_spread.png",
+        "category": "icon_upgrade",
+        "x": 138,
+        "y": 186,
+        "w": 32,
+        "h": 32
+      },
+      "icon_upg_bio_quota_efficiency": {
+        "id": "icon_upg_bio_quota_efficiency",
+        "file": "ui/icon_upg_bio_quota_efficiency.png",
+        "category": "icon_upgrade",
+        "x": 172,
+        "y": 186,
+        "w": 32,
+        "h": 32
+      },
+      "icon_upg_legacy_resonance_gain": {
+        "id": "icon_upg_legacy_resonance_gain",
+        "file": "ui/icon_upg_legacy_resonance_gain.png",
+        "category": "icon_upgrade",
+        "x": 206,
+        "y": 186,
+        "w": 32,
+        "h": 32
+      },
+      "icon_upg_legacy_shard_yield": {
+        "id": "icon_upg_legacy_shard_yield",
+        "file": "ui/icon_upg_legacy_shard_yield.png",
+        "category": "icon_upgrade",
+        "x": 2,
+        "y": 220,
+        "w": 32,
+        "h": 32
+      },
+      "icon_upg_legacy_starting_aether": {
+        "id": "icon_upg_legacy_starting_aether",
+        "file": "ui/icon_upg_legacy_starting_aether.png",
+        "category": "icon_upgrade",
+        "x": 36,
+        "y": 220,
+        "w": 32,
+        "h": 32
+      },
+      "icon_upg_relay_aether_ratio": {
+        "id": "icon_upg_relay_aether_ratio",
+        "file": "ui/icon_upg_relay_aether_ratio.png",
+        "category": "icon_upgrade",
+        "x": 70,
+        "y": 220,
+        "w": 32,
+        "h": 32
+      },
+      "icon_upg_relay_overdrive": {
+        "id": "icon_upg_relay_overdrive",
+        "file": "ui/icon_upg_relay_overdrive.png",
+        "category": "icon_upgrade",
+        "x": 104,
+        "y": 220,
+        "w": 32,
+        "h": 32
+      },
+      "icon_upg_relay_run_duration": {
+        "id": "icon_upg_relay_run_duration",
+        "file": "ui/icon_upg_relay_run_duration.png",
+        "category": "icon_upgrade",
+        "x": 138,
+        "y": 220,
+        "w": 32,
+        "h": 32
+      },
+      "icon_upg_rig_heat_control": {
+        "id": "icon_upg_rig_heat_control",
+        "file": "ui/icon_upg_rig_heat_control.png",
+        "category": "icon_upgrade",
+        "x": 172,
+        "y": 220,
+        "w": 32,
+        "h": 32
+      },
+      "icon_upg_rig_laser_power": {
+        "id": "icon_upg_rig_laser_power",
+        "file": "ui/icon_upg_rig_laser_power.png",
+        "category": "icon_upgrade",
+        "x": 206,
+        "y": 220,
+        "w": 32,
+        "h": 32
+      },
+      "icon_upg_rig_shield_magnet": {
+        "id": "icon_upg_rig_shield_magnet",
+        "file": "ui/icon_upg_rig_shield_magnet.png",
+        "category": "icon_upgrade",
+        "x": 2,
+        "y": 254,
+        "w": 32,
+        "h": 32
+      },
+      "icon_warp": {
+        "id": "icon_warp",
+        "file": "ui/icon_warp.png",
+        "category": "icon_hud",
+        "x": 36,
+        "y": 254,
+        "w": 32,
+        "h": 32
+      },
+      "panel_card_9s": {
+        "id": "panel_card_9s",
+        "file": "ui/panel_card_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 12,
+        "x": 68,
+        "y": 2,
+        "w": 48,
+        "h": 48
+      },
+      "panel_card_biome_9s": {
+        "id": "panel_card_biome_9s",
+        "file": "ui/panel_card_biome_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 12,
+        "x": 118,
+        "y": 2,
+        "w": 48,
+        "h": 48
+      },
+      "panel_main_9s": {
+        "id": "panel_main_9s",
+        "file": "ui/panel_main_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 12,
+        "x": 168,
+        "y": 2,
+        "w": 48,
+        "h": 48
+      },
+      "panel_row_9s": {
+        "id": "panel_row_9s",
+        "file": "ui/panel_row_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 8,
+        "x": 70,
+        "y": 254,
+        "w": 32,
+        "h": 32
+      },
+      "panel_warning_9s": {
+        "id": "panel_warning_9s",
+        "file": "ui/panel_warning_9s.png",
+        "category": "nine_slice",
+        "nine_slice_margin": 12,
+        "x": 2,
+        "y": 68,
+        "w": 48,
+        "h": 48
+      },
+      "pip_empty": {
+        "id": "pip_empty",
+        "file": "ui/pip_empty.png",
+        "category": "pip",
+        "x": 240,
+        "y": 254,
+        "w": 12,
+        "h": 10
+      },
+      "pip_filled_cyan": {
+        "id": "pip_filled_cyan",
+        "file": "ui/pip_filled_cyan.png",
+        "category": "pip",
+        "x": 2,
+        "y": 288,
+        "w": 12,
+        "h": 10
+      },
+      "pip_filled_gold": {
+        "id": "pip_filled_gold",
+        "file": "ui/pip_filled_gold.png",
+        "category": "pip",
+        "x": 16,
+        "y": 288,
+        "w": 12,
+        "h": 10
+      },
+      "portrait_dr_nara": {
+        "id": "portrait_dr_nara",
+        "file": "ui/portrait_dr_nara.png",
+        "category": "portrait",
+        "x": 2,
+        "y": 2,
+        "w": 64,
+        "h": 64
+      }
+    }
+  }
+}

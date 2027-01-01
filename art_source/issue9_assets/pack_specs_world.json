@@ -1,0 +1,18 @@
+[
+  {"id": "rig_hard_left", "file": "world/rig_hard_left.png", "category": "mining_rig", "pivot": [32, 32]},
+  {"id": "rig_tilt_left", "file": "world/rig_tilt_left.png", "category": "mining_rig", "pivot": [32, 32]},
+  {"id": "rig_neutral", "file": "world/rig_neutral.png", "category": "mining_rig", "pivot": [32, 32]},
+  {"id": "rig_tilt_right", "file": "world/rig_tilt_right.png", "category": "mining_rig", "pivot": [32, 32]},
+  {"id": "rig_hard_right", "file": "world/rig_hard_right.png", "category": "mining_rig", "pivot": [32, 32]},
+  {"id": "thruster_normal", "file": "world/thruster_normal.png", "category": "thruster", "pivot": [16, 2]},
+  {"id": "thruster_overdrive", "file": "world/thruster_overdrive.png", "category": "thruster", "pivot": [16, 2]},
+  {"id": "crystal_normal_a", "file": "world/crystal_normal_a.png", "category": "star_crystal", "pivot": [24, 24]},
+  {"id": "crystal_normal_b", "file": "world/crystal_normal_b.png", "category": "star_crystal", "pivot": [24, 24]},
+  {"id": "crystal_large_a", "file": "world/crystal_large_a.png", "category": "star_crystal", "pivot": [32, 32]},
+  {"id": "crystal_large_b", "file": "world/crystal_large_b.png", "category": "star_crystal", "pivot": [32, 32]},
+  {"id": "crystal_crack_overlay", "file": "world/crystal_crack_overlay.png", "category": "star_crystal", "pivot": [24, 24]},
+  {"id": "shard_glint_a", "file": "world/shard_glint_a.png", "category": "star_shard", "pivot": [12, 12]},
+  {"id": "shard_glint_b", "file": "world/shard_glint_b.png", "category": "star_shard", "pivot": [12, 12]},
+  {"id": "station_aether_relay", "file": "world/station_aether_relay.png", "category": "station", "pivot": [128, 64], "emitter_anchor_px": [128, 114]},
+  {"id": "pulsar_chevron_tile", "file": "world/pulsar_chevron_tile.png", "category": "hazard", "tileable": true}
+]

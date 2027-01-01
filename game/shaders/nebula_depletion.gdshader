@@ -5,6 +5,8 @@ shader_type canvas_item;
 
 uniform float depletion : hint_range(0.0, 1.0) = 0.0;
 uniform float drift_phase = 0.0;
+uniform sampler2D nebula_tex : hint_default_white, repeat_enable, filter_linear;
+uniform float use_nebula_tex : hint_range(0.0, 1.0) = 0.0;
 
 uniform vec4 deep_color : source_color = vec4(0.02, 0.03, 0.07, 1.0);
 uniform vec4 nebula_a_color : source_color = vec4(0.11, 0.24, 0.42, 1.0);
@@ -41,6 +43,11 @@ void fragment() {
 	vec3 rich_rgb = deep_color.rgb;
 	rich_rgb = mix(rich_rgb, nebula_a_color.rgb, lobe_a * 0.72);
 	rich_rgb = mix(rich_rgb, nebula_b_color.rgb, lobe_b * 0.56);
+	if (use_nebula_tex > 0.5) {
+		vec2 tex_uv = UV + drift * 0.06;
+		vec3 painted = texture(nebula_tex, tex_uv).rgb;
+		rich_rgb = mix(rich_rgb, painted, 0.88 * use_nebula_tex);
+	}
 
 	float vig = 1.0 - smoothstep(0.28, 0.86, length(UV - vec2(0.5)));
 	rich_rgb *= mix(0.62, 1.08, vig);
@@ -50,12 +57,14 @@ void fragment() {
 	float dim_factor = mix(1.0, 0.24, d);
 	vec3 dimmed_rgb = mix(rich_rgb * dim_factor, depleted_color.rgb, d * 0.68);
 
-	// Subtle procedural star glints that remain faintly visible when depleted.
-	vec2 star_cell = floor(UV * vec2(84.0, 48.0));
-	float star_seed = hash21(star_cell);
-	vec2 cell_uv = fract(UV * vec2(84.0, 48.0)) - vec2(0.5);
-	float star_dot = (1.0 - smoothstep(0.06, 0.20, length(cell_uv))) * step(0.962, star_seed);
-	dimmed_rgb += vec3(0.75, 0.86, 1.0) * star_dot * mix(0.55, 0.26, d);
+	// Subtle procedural star glints only when painted nebula texture is disabled.
+	if (use_nebula_tex <= 0.5) {
+		vec2 star_cell = floor(UV * vec2(84.0, 48.0));
+		float star_seed = hash21(star_cell);
+		vec2 cell_uv = fract(UV * vec2(84.0, 48.0)) - vec2(0.5);
+		float star_dot = (1.0 - smoothstep(0.06, 0.20, length(cell_uv))) * step(0.962, star_seed);
+		dimmed_rgb += vec3(0.75, 0.86, 1.0) * star_dot * mix(0.55, 0.26, d);
+	}
 
 	// Interleaved Gradient Noise dithering prevents 8-bit WebGL2 dark banding.
 	float ign = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715)))) - 0.5;

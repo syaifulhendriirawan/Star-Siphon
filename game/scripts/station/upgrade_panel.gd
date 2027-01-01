@@ -28,14 +28,21 @@ var _row_ids: Array[String] = ["", "", ""]
 var _row_name_labels: Array[Label] = []
 var _row_cost_labels: Array[Label] = []
 var _row_stat_labels: Array[Label] = []
+var _row_icons: Array[TextureRect] = []
 var _row_buy_buttons: Array[Button] = []
 var _row_pip_rects: Array[Array] = []
 var _row_filled_counts: Array[int] = [0, 0, 0]
 var _row_containers: Array[Control] = []
 var _tab_buttons: Dictionary[String, Button] = {}
+var _pip_empty_tex: AtlasTexture = null
+var _pip_cyan_tex: AtlasTexture = null
+var _pip_gold_tex: AtlasTexture = null
 
 
 func _ready() -> void:
+	_pip_empty_tex = AssetAtlas.get_ui_region("pip_empty")
+	_pip_cyan_tex = AssetAtlas.get_ui_region("pip_filled_cyan")
+	_pip_gold_tex = AssetAtlas.get_ui_region("pip_filled_gold")
 	_tab_buttons = {
 		UpgradeCatalog.TAB_RIG: _tab_rig_button,
 		UpgradeCatalog.TAB_RELAY: _tab_relay_button,
@@ -127,6 +134,7 @@ func _cache_row_nodes() -> void:
 	_row_name_labels.clear()
 	_row_cost_labels.clear()
 	_row_stat_labels.clear()
+	_row_icons.clear()
 	_row_buy_buttons.clear()
 	_row_pip_rects.clear()
 	if _rows_container == null:
@@ -140,20 +148,44 @@ func _cache_row_nodes() -> void:
 		var stat_lbl := row_panel.find_child("StatLabel", true, false) as Label
 		var buy_btn := row_panel.find_child("BuyButton", true, false) as Button
 		var pip_box := row_panel.find_child("PipBox", true, false) as HBoxContainer
+		var row_hbox := row_panel.find_child("RowHBox", true, false) as HBoxContainer
 		if name_lbl == null or cost_lbl == null or stat_lbl == null or buy_btn == null or pip_box == null:
 			continue
+		var row_icon: TextureRect = null
+		if row_hbox != null:
+			row_icon = TextureRect.new()
+			row_icon.name = "UpgradeIcon"
+			row_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			row_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			row_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			row_icon.custom_minimum_size = Vector2(26.0, 26.0)
+			row_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			row_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row_hbox.add_child(row_icon)
+			row_hbox.move_child(row_icon, 0)
 		var row_idx: int = _row_buy_buttons.size()
 		_row_containers.append(row_panel)
 		_row_name_labels.append(name_lbl)
 		_row_cost_labels.append(cost_lbl)
 		_row_stat_labels.append(stat_lbl)
+		_row_icons.append(row_icon)
 		_row_buy_buttons.append(buy_btn)
 		buy_btn.pressed.connect(_on_buy_button_pressed.bind(row_idx))
-		var pips: Array[ColorRect] = []
+		var pips: Array[TextureRect] = []
 		for j: int in range(pip_box.get_child_count()):
-			var pip_rect := pip_box.get_child(j) as ColorRect
-			if pip_rect != null:
-				pips.append(pip_rect)
+			var pip_node := pip_box.get_child(j)
+			if pip_node is ColorRect:
+				var pip_rect := pip_node as ColorRect
+				pip_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+				var tex_rect := TextureRect.new()
+				tex_rect.name = "PipTex"
+				tex_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				tex_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+				tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				tex_rect.stretch_mode = TextureRect.STRETCH_SCALE
+				tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				pip_rect.add_child(tex_rect)
+				pips.append(tex_rect)
 		_row_pip_rects.append(pips)
 
 
@@ -207,6 +239,8 @@ func _refresh_view() -> void:
 		var is_legacy_row: bool = def.currency == UpgradeCatalog.CURRENCY_LEGACY
 		_row_name_labels[i].text = "%s (PERM)" % def.display_name if def.is_permanent else def.display_name
 		_row_stat_labels[i].text = def.short_stat
+		if i < _row_icons.size() and _row_icons[i] != null:
+			_row_icons[i].texture = AssetAtlas.get_upgrade_icon(def.id)
 
 		if next_cost < 0:
 			_row_cost_labels[i].text = "MAX"
@@ -221,11 +255,11 @@ func _refresh_view() -> void:
 		var filled: int = clampi(level, 0, PIP_COUNT)
 		_row_filled_counts[i] = filled
 		var pips: Array = _row_pip_rects[i]
-		var fill_color: Color = PIP_FILLED_LEGACY if is_legacy_row else PIP_FILLED_AETHER
+		var fill_tex: AtlasTexture = _pip_gold_tex if is_legacy_row else _pip_cyan_tex
 		for j: int in range(pips.size()):
-			var pip_rect := pips[j] as ColorRect
-			if pip_rect != null:
-				pip_rect.color = fill_color if j < filled else PIP_EMPTY_COLOR
+			var pip_tex := pips[j] as TextureRect
+			if pip_tex != null:
+				pip_tex.texture = fill_tex if j < filled else _pip_empty_tex
 
 		var buy_btn: Button = _row_buy_buttons[i]
 		var had_focus: bool = buy_btn.has_focus()

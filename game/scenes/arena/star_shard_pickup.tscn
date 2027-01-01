@@ -13,11 +13,16 @@ script = ExtResource("1_shard")
 
 [node name="ShardVisual" type="Node2D" parent="."]
 
+[node name="ShardSprite" type="Sprite2D" parent="ShardVisual"]
+texture_filter = 1
+
 [node name="GlowHalo" type="Polygon2D" parent="ShardVisual"]
+visible = false
 color = Color(0.28, 0.92, 1, 0.32)
 polygon = PackedVector2Array(0, -13, 10, 0, 0, 13, -10, 0)
 
 [node name="DiamondCore" type="Polygon2D" parent="ShardVisual"]
+visible = false
 color = Color(0.76, 0.98, 1, 1)
 polygon = PackedVector2Array(0, -8, 6, 0, 0, 8, -6, 0)
 

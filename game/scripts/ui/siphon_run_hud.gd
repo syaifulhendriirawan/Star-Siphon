@@ -59,9 +59,9 @@ var _boost_button_down: bool = false
 var _mobile_boost_emitted: bool = false
 var _last_vent_emit_frame: int = -1
 
-var _shield_warning_fill: StyleBoxFlat = null
-var _heat_ready_fill: StyleBoxFlat = null
-var _heat_overheat_fill: StyleBoxFlat = null
+var _shield_warning_fill: StyleBox = null
+var _heat_ready_fill: StyleBox = null
+var _heat_overheat_fill: StyleBox = null
 
 
 func _ready() -> void:
@@ -554,3 +554,60 @@ func _apply_scifi_theme() -> void:
 	_heat_ready_fill = built.heat_ready_fill
 	_heat_overheat_fill = built.heat_overheat_fill
 	_hud_root.theme = built.theme
+	_apply_hud_icons()
+
+
+func _apply_hud_icons() -> void:
+	if _warp_button != null:
+		_warp_button.icon = AssetAtlas.get_ui_region("icon_warp")
+		_warp_button.expand_icon = true
+		_warp_button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if _settings_button != null:
+		_settings_button.icon = AssetAtlas.get_ui_region("icon_settings")
+		_settings_button.expand_icon = true
+		_settings_button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if _boost_button != null:
+		_boost_button.icon = AssetAtlas.get_ui_region("icon_turbo")
+		_boost_button.expand_icon = true
+		_boost_button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if _vent_button != null:
+		_vent_button.icon = AssetAtlas.get_ui_region("icon_heat")
+		_vent_button.expand_icon = true
+		_vent_button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_prepend_label_icon(_shards_label, "icon_star_shard", 20.0)
+	_prepend_label_icon(_shield_label, "icon_shield", 18.0)
+	_prepend_label_icon(_heat_label, "icon_heat", 18.0)
+
+
+func _prepend_label_icon(label: Label, icon_id: String, icon_px: float) -> void:
+	if label == null:
+		return
+	var parent_node: Node = label.get_parent()
+	if parent_node == null or parent_node.get_node_or_null("Icon_" + icon_id) != null:
+		return
+	var tex: AtlasTexture = AssetAtlas.get_ui_region(icon_id)
+	if tex == null:
+		return
+	var icon := TextureRect.new()
+	icon.name = "Icon_" + icon_id
+	icon.texture = tex
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2(icon_px, icon_px)
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if parent_node is BoxContainer:
+		parent_node.add_child(icon)
+		parent_node.move_child(icon, label.get_index())
+	elif parent_node is PanelContainer:
+		var idx: int = label.get_index()
+		var hbox := HBoxContainer.new()
+		hbox.name = "IconRow_" + icon_id
+		hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hbox.add_theme_constant_override("separation", 6)
+		parent_node.remove_child(label)
+		hbox.add_child(icon)
+		hbox.add_child(label)
+		parent_node.add_child(hbox)
+		parent_node.move_child(hbox, idx)

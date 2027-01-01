@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scripts/station/station_hub.gd" id="1_station"]
 [ext_resource type="Script" path="res://scripts/station/orbital_strike_presenter.gd" id="2_presenter"]
@@ -8,14 +8,20 @@
 [ext_resource type="PackedScene" path="res://scenes/station/blackout_overlay.tscn" id="6_blackout_overlay"]
 [ext_resource type="PackedScene" path="res://scenes/station/perk_draft_overlay.tscn" id="7_perk_draft_overlay"]
 [ext_resource type="PackedScene" path="res://scenes/station/act1_complete_overlay.tscn" id="8_act1_overlay"]
+[ext_resource type="Texture2D" path="res://assets/textures/nebula/nebula_far.png" id="9_nebula_tex"]
+[ext_resource type="Texture2D" path="res://assets/textures/planet/earth_mask.png" id="10_earth_mask"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_nebula"]
 resource_local_to_scene = true
 shader = ExtResource("3_nebula_shader")
+shader_parameter/nebula_tex = ExtResource("9_nebula_tex")
+shader_parameter/use_nebula_tex = 1.0
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_planet"]
 resource_local_to_scene = true
 shader = ExtResource("4_planet_shader")
+shader_parameter/earth_mask_tex = ExtResource("10_earth_mask")
+shader_parameter/use_earth_mask = 1.0
 
 [node name="StationHub" type="CanvasLayer"]
 layer = 5
@@ -87,13 +93,27 @@ mouse_filter = 2
 unique_name_in_owner = true
 layout_mode = 1
 anchors_preset = 0
-offset_left = 560.0
-offset_top = 114.0
-offset_right = 720.0
-offset_bottom = 158.0
+offset_left = 532.0
+offset_top = 96.0
+offset_right = 748.0
+offset_bottom = 204.0
 mouse_filter = 2
 
+[node name="StationSprite" type="TextureRect" parent="WorldPivot/CannonAnchor"]
+unique_name_in_owner = true
+texture_filter = 1
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
 [node name="StationRing" type="ColorRect" parent="WorldPivot/CannonAnchor"]
+visible = false
 layout_mode = 1
 anchors_preset = 10
 anchor_right = 1.0
@@ -104,6 +124,7 @@ mouse_filter = 2
 color = Color(0.16, 0.24, 0.36, 0.92)
 
 [node name="CannonBarrel" type="ColorRect" parent="WorldPivot/CannonAnchor"]
+visible = false
 layout_mode = 1
 anchors_preset = 5
 anchor_left = 0.5
@@ -123,12 +144,12 @@ anchors_preset = 5
 anchor_left = 0.5
 anchor_right = 0.5
 offset_left = -6.0
-offset_top = 30.0
+offset_top = 90.0
 offset_right = 6.0
-offset_bottom = 44.0
+offset_bottom = 102.0
 grow_horizontal = 2
 mouse_filter = 2
-color = Color(0.45, 0.94, 1, 0.95)
+color = Color(0.45, 0.94, 1, 0)
 
 [node name="ChargeParticles" type="CPUParticles2D" parent="WorldPivot/CannonAnchor"]
 unique_name_in_owner = true

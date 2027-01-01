@@ -14,6 +14,12 @@ build/
 # Local git worktrees (if placed inside repo)
 .worktrees/
 
+# Raw AI image drafts & scratch workspaces (keep refined/, pilot/, audit/, manifest.json)
+art_source/issue9_assets/raw/
+art_source/issue9_assets/work/
+**/__pycache__/
+*.pyc
+
 # OS / editor noise
 .DS_Store
 Thumbs.db

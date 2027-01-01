@@ -267,18 +267,29 @@ func _rebuild_chevrons(along_start: float, along_end: float) -> void:
 		Direction.BOTTOM_TO_TOP:
 			dir_angle = -PI * 0.5
 	var fractions: Array[float] = [0.22, 0.50, 0.78]
+	var chevron_tex: AtlasTexture = AssetAtlas.get_world_region("pulsar_chevron_tile")
 	for frac: float in fractions:
-		var chevron := Polygon2D.new()
-		chevron.color = Color(1.0, 0.52, 0.24, 0.72)
-		chevron.polygon = PackedVector2Array([
-			Vector2(-12.0, -16.0),
-			Vector2(14.0, 0.0),
-			Vector2(-12.0, 16.0),
-			Vector2(-4.0, 0.0),
-		])
-		chevron.rotation = dir_angle
-		chevron.position = _lane_point(lerpf(along_start, along_end, frac), _lane_center)
-		_chevron_container.add_child(chevron)
+		if chevron_tex != null:
+			var sprite := Sprite2D.new()
+			sprite.texture = chevron_tex
+			sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			sprite.modulate = Color(1.0, 0.85, 0.72, 0.78)
+			sprite.rotation = dir_angle + PI
+			sprite.scale = Vector2(0.85, 0.85)
+			sprite.position = _lane_point(lerpf(along_start, along_end, frac), _lane_center)
+			_chevron_container.add_child(sprite)
+		else:
+			var chevron := Polygon2D.new()
+			chevron.color = Color(1.0, 0.52, 0.24, 0.72)
+			chevron.polygon = PackedVector2Array([
+				Vector2(-12.0, -16.0),
+				Vector2(14.0, 0.0),
+				Vector2(-12.0, 16.0),
+				Vector2(-4.0, 0.0),
+			])
+			chevron.rotation = dir_angle
+			chevron.position = _lane_point(lerpf(along_start, along_end, frac), _lane_center)
+			_chevron_container.add_child(chevron)
 
 
 func _update_phase_visuals() -> void:

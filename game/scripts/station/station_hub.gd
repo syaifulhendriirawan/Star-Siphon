@@ -33,6 +33,7 @@ const DEFAULT_STRIKE_ORIGIN_UV: Vector2 = Vector2(0.5, 0.36)
 @onready var _planet_stage: Control = %PlanetStage
 @onready var _planet_rect: ColorRect = %PlanetRect
 @onready var _cannon_anchor: Control = %CannonAnchor
+@onready var _station_sprite: TextureRect = get_node_or_null("%StationSprite") as TextureRect
 @onready var _emitter_core: ColorRect = %EmitterCore
 @onready var _beam_visual: Control = %BeamVisual
 @onready var _charge_particles: CPUParticles2D = %ChargeParticles
@@ -86,6 +87,7 @@ var _fired_this_hold: bool = false
 func _ready() -> void:
 	var built: ScifiTheme.ThemeBundle = ScifiTheme.build_hud_theme()
 	_station_root.theme = built.theme
+	_apply_station_visuals()
 	_launch_run_button.pressed.connect(_on_launch_run_pressed)
 	_settings_button.pressed.connect(_on_settings_button_pressed)
 	_upgrades_button.pressed.connect(_on_upgrades_button_pressed)
@@ -631,10 +633,40 @@ func _layout_orbital_rig() -> void:
 		return
 	if _sub_top_bar != null:
 		_sub_top_bar.vertical = pivot_size.x < ScifiTheme.NARROW_WIDTH_THRESHOLD
+	var is_narrow: bool = pivot_size.x < ScifiTheme.NARROW_WIDTH_THRESHOLD
+	var top_bar_node := _top_margin.get_node_or_null("TopVBox/TopBar") as HBoxContainer
+	if top_bar_node != null:
+		top_bar_node.add_theme_constant_override("separation", 2 if is_narrow else 4)
+	_top_margin.add_theme_constant_override("margin_left", 4 if is_narrow else 8)
+	_top_margin.add_theme_constant_override("margin_right", 4 if is_narrow else 8)
+	var aether_icon_row := _top_margin.find_child("Icon_icon_aether", true, false) as Control
+	var legacy_icon_row := _top_margin.find_child("Icon_icon_legacy", true, false) as Control
+	if aether_icon_row != null:
+		aether_icon_row.visible = not is_narrow
+	if legacy_icon_row != null:
+		legacy_icon_row.visible = not is_narrow
+	if _fire_beam_button != null:
+		_fire_beam_button.icon = null if is_narrow else AssetAtlas.get_ui_region("icon_orbital_beam")
+		_fire_beam_button.custom_minimum_size.x = 190.0 if is_narrow else 216.0
+	if _turbo_toggle_button != null:
+		_turbo_toggle_button.icon = null if is_narrow else AssetAtlas.get_ui_region("icon_turbo")
+		_turbo_toggle_button.custom_minimum_size.x = 134.0 if is_narrow else 152.0
+	if _launch_run_button != null:
+		_launch_run_button.icon = null if is_narrow else AssetAtlas.get_ui_region("icon_star_shard")
+		_launch_run_button.custom_minimum_size.x = 136.0 if is_narrow else 156.0
+	if _settings_button != null:
+		_settings_button.icon = null if is_narrow else AssetAtlas.get_ui_region("icon_settings")
+		_settings_button.custom_minimum_size.x = 68.0 if is_narrow else 80.0
 	var top_end: float = maxf(_top_margin.position.y + _top_margin.size.y, _top_margin.get_combined_minimum_size().y)
 	var bot_height: float = maxf(_bottom_margin.size.y, _bottom_margin.get_combined_minimum_size().y)
 	var bot_start: float = minf(_bottom_margin.position.y, pivot_size.y - bot_height)
-	var cannon_h: float = _cannon_anchor.size.y if (_cannon_anchor != null and _cannon_anchor.size.y > 0.0) else 44.0
+	var cannon_h: float = clampf(pivot_size.y * 0.16, 68.0, 108.0)
+	var cannon_w: float = cannon_h * 2.0
+	if _cannon_anchor != null:
+		_cannon_anchor.size = Vector2(cannon_w, cannon_h)
+		if _emitter_core != null:
+			_emitter_core.position = Vector2(cannon_w * 0.5 - 6.0, cannon_h * 0.89 - 6.0)
+			_emitter_core.size = Vector2(12.0, 12.0)
 
 	var stage_top: float = top_end + ORBITAL_STAGE_TOP_GAP + cannon_h + ORBITAL_CANNON_PLANET_GAP
 	var stage_bottom: float = bot_start - ORBITAL_STAGE_BOTTOM_GAP
@@ -979,6 +1011,64 @@ func _on_act1_steam_link_requested() -> void:
 	if _is_paused or not _is_act1_complete:
 		return
 	steam_link_requested.emit()
+
+
+func _apply_station_visuals() -> void:
+	if _station_sprite != null:
+		_station_sprite.texture = AssetAtlas.get_world_region("station_aether_relay")
+		_station_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if _fire_beam_button != null:
+		_fire_beam_button.icon = AssetAtlas.get_ui_region("icon_orbital_beam")
+		_fire_beam_button.expand_icon = true
+		_fire_beam_button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_fire_beam_button.custom_minimum_size.x = 216.0
+	if _turbo_toggle_button != null:
+		_turbo_toggle_button.icon = AssetAtlas.get_ui_region("icon_turbo")
+		_turbo_toggle_button.expand_icon = true
+		_turbo_toggle_button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_turbo_toggle_button.custom_minimum_size.x = 152.0
+	if _launch_run_button != null:
+		_launch_run_button.icon = AssetAtlas.get_ui_region("icon_star_shard")
+		_launch_run_button.expand_icon = true
+		_launch_run_button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_launch_run_button.custom_minimum_size.x = 156.0
+	if _settings_button != null:
+		_settings_button.icon = AssetAtlas.get_ui_region("icon_settings")
+		_settings_button.expand_icon = true
+		_settings_button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_settings_button.custom_minimum_size.x = 80.0
+	_prepend_station_icon(_aether_label, "icon_aether", 16.0)
+	_prepend_station_icon(_legacy_label, "icon_legacy", 16.0)
+
+
+func _prepend_station_icon(label: Label, icon_id: String, icon_px: float) -> void:
+	if label == null:
+		return
+	var parent_node: Node = label.get_parent()
+	if not (parent_node is PanelContainer) or parent_node.get_node_or_null("IconRow_" + icon_id) != null:
+		return
+	var tex: AtlasTexture = AssetAtlas.get_ui_region(icon_id)
+	if tex == null:
+		return
+	var hbox := HBoxContainer.new()
+	hbox.name = "IconRow_" + icon_id
+	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_theme_constant_override("separation", 3)
+	var icon := TextureRect.new()
+	icon.name = "Icon_" + icon_id
+	icon.texture = tex
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2(icon_px, icon_px)
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var idx: int = label.get_index()
+	parent_node.remove_child(label)
+	hbox.add_child(icon)
+	hbox.add_child(label)
+	parent_node.add_child(hbox)
+	parent_node.move_child(hbox, idx)
 
 
 func _format_end_reason_short(reason: SiphonRunResult.EndReason) -> String:

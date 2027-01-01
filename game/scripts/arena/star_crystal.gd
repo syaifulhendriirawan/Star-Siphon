@@ -19,6 +19,8 @@ const NORMAL_FLASH_POP_SCALE: float = 0.12
 
 @onready var _visual: Node2D = $CrystalVisual
 @onready var _outer_body: Polygon2D = $CrystalVisual/OuterBody
+@onready var _crystal_sprite: Sprite2D = get_node_or_null("CrystalVisual/CrystalSprite") as Sprite2D
+@onready var _crack_sprite: Sprite2D = get_node_or_null("CrystalVisual/CrackSprite") as Sprite2D
 @onready var _hp_bar_bg: Polygon2D = $HpBarBg
 @onready var _hp_bar_fill: Polygon2D = $HpBarFill
 
@@ -36,7 +38,27 @@ func _ready() -> void:
 	if _outer_body != null:
 		_base_body_color = LARGE_BODY_COLOR if is_large else _outer_body.color
 		_outer_body.color = _base_body_color
-	_base_scale = Vector2(LARGE_VISUAL_SCALE, LARGE_VISUAL_SCALE) if is_large else Vector2.ONE
+	var use_sprite: bool = _crystal_sprite != null
+	if use_sprite:
+		var use_alt: bool = (int(absf(position.x * 13.0 + position.y * 7.0)) % 2) == 1
+		var region_id: String = ""
+		if is_large:
+			region_id = "crystal_large_b" if use_alt else "crystal_large_a"
+		else:
+			region_id = "crystal_normal_b" if use_alt else "crystal_normal_a"
+		_crystal_sprite.texture = AssetAtlas.get_world_region(region_id)
+		_crystal_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_crystal_sprite.modulate = Color.WHITE
+		# Counter-scale sprite so CrystalVisual preserves LARGE_VISUAL_SCALE while rendering 64x64 crisp at 1:1.
+		_crystal_sprite.scale = Vector2.ONE / LARGE_VISUAL_SCALE if is_large else Vector2.ONE
+		_base_scale = Vector2(LARGE_VISUAL_SCALE, LARGE_VISUAL_SCALE) if is_large else Vector2.ONE
+		if _crack_sprite != null:
+			_crack_sprite.texture = AssetAtlas.get_world_region("crystal_crack_overlay")
+			_crack_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			_crack_sprite.scale = Vector2.ONE
+			_crack_sprite.visible = false
+	else:
+		_base_scale = Vector2(LARGE_VISUAL_SCALE, LARGE_VISUAL_SCALE) if is_large else Vector2.ONE
 	if _visual != null:
 		_visual.scale = _base_scale
 	if is_large:
@@ -60,10 +82,15 @@ func _process(delta: float) -> void:
 		_visual.scale = _base_scale * pulse
 		if _outer_body != null:
 			_outer_body.color = _base_body_color.lerp(Color(1.0, 0.98, 0.88, 1.0), color_weight)
+		if _crystal_sprite != null:
+			var bright: float = lerpf(1.0, 1.75 if not reduced_flash else 1.20, flash_ratio)
+			_crystal_sprite.modulate = Color(bright, bright, bright * 0.96, 1.0)
 	else:
 		_visual.scale = _base_scale
 		if _outer_body != null:
 			_outer_body.color = _base_body_color
+		if _crystal_sprite != null and _crystal_sprite.modulate != Color.WHITE:
+			_crystal_sprite.modulate = Color.WHITE
 
 
 func set_paused(paused: bool) -> void:
@@ -102,3 +129,6 @@ func _update_hp_visual() -> void:
 	if _hp_bar_fill != null:
 		_hp_bar_fill.visible = show_bar
 		_hp_bar_fill.scale = Vector2(maxf(0.02, ratio), 1.0)
+	if _crack_sprite != null:
+		_crack_sprite.visible = ratio > 0.0 and ratio < 0.65
+		_crack_sprite.modulate.a = clampf((0.65 - ratio) / 0.55, 0.25, 0.92)

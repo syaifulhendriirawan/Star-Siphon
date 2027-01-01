@@ -37,7 +37,7 @@ mouse_filter = 2
 theme_override_constants/separation = 10
 
 [node name="DrNaraPortrait" parent="ToastRoot/ToastPanel/ToastHBox" instance=ExtResource("2_portrait")]
-custom_minimum_size = Vector2(54, 54)
+custom_minimum_size = Vector2(64, 64)
 layout_mode = 2
 size_flags_vertical = 4
 

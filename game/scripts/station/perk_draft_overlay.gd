@@ -14,6 +14,7 @@ const STACK_VERTICAL_WIDTH_THRESHOLD: float = 760.0
 var _cards: Array[PanelContainer] = []
 var _tag_labels: Array[Label] = []
 var _stack_labels: Array[Label] = []
+var _perk_icons: Array[TextureRect] = []
 var _title_labels: Array[Label] = []
 var _desc_labels: Array[Label] = []
 var _select_buttons: Array[Button] = []
@@ -64,6 +65,8 @@ func configure_draft(
 		_stack_labels[i].text = "NEXT x%d" % (stacks + 1) if stacks > 0 else "NEW"
 		_title_labels[i].text = def.display_name
 		_desc_labels[i].text = def.short_desc
+		if i < _perk_icons.size() and _perk_icons[i] != null:
+			_perk_icons[i].texture = AssetAtlas.get_perk_icon(perk_id)
 
 	visible = true
 	_update_orientation()
@@ -125,6 +128,7 @@ func _cache_card_nodes() -> void:
 	_cards.clear()
 	_tag_labels.clear()
 	_stack_labels.clear()
+	_perk_icons.clear()
 	_title_labels.clear()
 	_desc_labels.clear()
 	_select_buttons.clear()
@@ -134,6 +138,7 @@ func _cache_card_nodes() -> void:
 		var card := _cards_box.get_child(i) as PanelContainer
 		if card == null:
 			continue
+		var meta_row := card.find_child("MetaRow", true, false) as HBoxContainer
 		var tag_lbl := card.find_child("TagLabel", true, false) as Label
 		var stack_lbl := card.find_child("StackLabel", true, false) as Label
 		var title_lbl := card.find_child("TitleLabel", true, false) as Label
@@ -141,10 +146,23 @@ func _cache_card_nodes() -> void:
 		var select_btn := card.find_child("SelectButton", true, false) as Button
 		if tag_lbl == null or stack_lbl == null or title_lbl == null or desc_lbl == null or select_btn == null:
 			continue
+		var perk_icon: TextureRect = null
+		if meta_row != null:
+			perk_icon = TextureRect.new()
+			perk_icon.name = "PerkIcon"
+			perk_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			perk_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			perk_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			perk_icon.custom_minimum_size = Vector2(28.0, 28.0)
+			perk_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			perk_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			meta_row.add_child(perk_icon)
+			meta_row.move_child(perk_icon, 0)
 		var idx: int = _select_buttons.size()
 		_cards.append(card)
 		_tag_labels.append(tag_lbl)
 		_stack_labels.append(stack_lbl)
+		_perk_icons.append(perk_icon)
 		_title_labels.append(title_lbl)
 		_desc_labels.append(desc_lbl)
 		_select_buttons.append(select_btn)

@@ -1,0 +1,120 @@
+{
+  "overall_pass": true,
+  "total_assets_bytes": 554822,
+  "total_assets_mb": 0.529,
+  "refined_png_count": 62,
+  "manifest_exists": true,
+  "seamless_checks": [
+    {
+      "file": "nebula_far.png",
+      "size": [
+        640,
+        360
+      ],
+      "h_wrap_mae": 1.59,
+      "v_wrap_mae": 1.59,
+      "h_wrap_ratio": 0.885,
+      "v_wrap_ratio": 0.86,
+      "pure_black_px": 0,
+      "pass": true
+    },
+    {
+      "file": "nebula_mid.png",
+      "size": [
+        640,
+        360
+      ],
+      "h_wrap_mae": 2.97,
+      "v_wrap_mae": 2.99,
+      "h_wrap_ratio": 0.951,
+      "v_wrap_ratio": 0.954,
+      "pure_black_px": 0,
+      "pass": true
+    }
+  ],
+  "files": [
+    {
+      "file": "game/assets/atlases/ui_atlas.png",
+      "size": [
+        256,
+        512
+      ],
+      "bytes": 31003,
+      "pure_black_px": 0,
+      "non_binary_alpha": 15048,
+      "note": "contains_semi_alpha_pixels"
+    },
+    {
+      "file": "game/assets/atlases/world_atlas.png",
+      "size": [
+        512,
+        256
+      ],
+      "bytes": 34952,
+      "pure_black_px": 0,
+      "non_binary_alpha": 1456,
+      "note": "contains_semi_alpha_pixels"
+    },
+    {
+      "file": "game/assets/icons/app_icon_144.png",
+      "size": [
+        144,
+        144
+      ],
+      "bytes": 22965,
+      "pure_black_px": 0,
+      "non_binary_alpha": 512
+    },
+    {
+      "file": "game/assets/icons/app_icon_180.png",
+      "size": [
+        180,
+        180
+      ],
+      "bytes": 31328,
+      "pure_black_px": 0,
+      "non_binary_alpha": 660
+    },
+    {
+      "file": "game/assets/icons/app_icon_512.png",
+      "size": [
+        512,
+        512
+      ],
+      "bytes": 23537,
+      "pure_black_px": 0,
+      "non_binary_alpha": 687
+    },
+    {
+      "file": "game/assets/textures/nebula/nebula_far.png",
+      "size": [
+        640,
+        360
+      ],
+      "bytes": 162009,
+      "pure_black_px": 0,
+      "non_binary_alpha": 0
+    },
+    {
+      "file": "game/assets/textures/nebula/nebula_mid.png",
+      "size": [
+        640,
+        360
+      ],
+      "bytes": 183010,
+      "pure_black_px": 0,
+      "non_binary_alpha": 36294
+    },
+    {
+      "file": "game/assets/textures/planet/earth_mask.png",
+      "size": [
+        512,
+        256
+      ],
+      "bytes": 64139,
+      "pure_black_px": 0,
+      "non_binary_alpha": 0
+    }
+  ],
+  "issues": []
+}

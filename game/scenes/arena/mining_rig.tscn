@@ -31,23 +31,36 @@ polygon = PackedVector2Array(0, -7, 7, 0, 0, 7, -7, 0)
 [node name="RigVisual" type="Node2D" parent="."]
 
 [node name="ThrusterGlow" type="Polygon2D" parent="RigVisual"]
+visible = false
 position = Vector2(0, 15)
 color = Color(0.28, 0.88, 1, 0.65)
 polygon = PackedVector2Array(-7, 0, 7, 0, 0, 16)
 
+[node name="ThrusterSprite" type="Sprite2D" parent="RigVisual"]
+texture_filter = 1
+position = Vector2(0, 26)
+offset = Vector2(0, 10)
+
+[node name="RigSprite" type="Sprite2D" parent="RigVisual"]
+texture_filter = 1
+
 [node name="HullShadow" type="Polygon2D" parent="RigVisual"]
+visible = false
 position = Vector2(0, 4)
 color = Color(0.05, 0.08, 0.14, 0.6)
 polygon = PackedVector2Array(0, -22, 18, 8, 10, 18, -10, 18, -18, 8)
 
 [node name="HullPolygon" type="Polygon2D" parent="RigVisual"]
+visible = false
 color = Color(0.78, 0.86, 0.96, 1)
 polygon = PackedVector2Array(0, -22, 17, 7, 9, 16, -9, 16, -17, 7)
 
 [node name="WingAccent" type="Polygon2D" parent="RigVisual"]
+visible = false
 color = Color(0.22, 0.44, 0.68, 1)
 polygon = PackedVector2Array(0, -10, 14, 6, 8, 12, -8, 12, -14, 6)
 
 [node name="CockpitCore" type="Polygon2D" parent="RigVisual"]
+visible = false
 color = Color(0.32, 0.95, 1, 1)
 polygon = PackedVector2Array(0, -14, 6, -1, 0, 6, -6, -1)

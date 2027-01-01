@@ -1,47 +1,33 @@
 class_name NebulaBackdrop
 extends Node2D
-## Procedural Layered 2.5D placeholder nebula backdrop with two-depth starfield
-## parallax so 16:9, ultrawide, and 1:1 viewports fill seamlessly without black bars.
+## Layered 2.5D dithered nebula backdrop using seamless nebula_far.png and
+## nebula_mid.png textures with two-depth parallax so 16:9, ultrawide, and 1:1
+## viewports fill seamlessly without black bars or WebGL2 color banding.
 
 # Align depletion tint/dimming with shaders/nebula_depletion.gdshader.
 const DEPLETED_ASH_COLOR: Color = Color(0.035, 0.04, 0.065, 1.0)
 const DEPLETED_CLOUD_DIM: float = 0.24
 const DEPLETED_CLOUD_BLEND: float = 0.68
-const DEPLETED_STAR_DIM: float = 0.26 / 0.55
-
-
-class NebulaCloudSpec:
-	var pos: Vector2
-	var radius_x: float
-	var radius_y: float
-	var color: Color
-
-	func _init(p_pos: Vector2, p_rx: float, p_ry: float, p_color: Color) -> void:
-		pos = p_pos
-		radius_x = p_rx
-		radius_y = p_ry
-		color = p_color
-
+const NEBULA_FAR_TEX: Texture2D = preload("res://assets/textures/nebula/nebula_far.png")
+const NEBULA_MID_TEX: Texture2D = preload("res://assets/textures/nebula/nebula_mid.png")
 
 @onready var _backdrop_far: Node2D = $BackdropFar
 @onready var _backdrop_mid: Node2D = $BackdropMid
 
 var _built: bool = false
 var _depletion: float = 0.0
-var _clouds: Array[Polygon2D] = []
-var _cloud_base_colors: Array[Color] = []
-var _stars: Array[Polygon2D] = []
-var _star_base_colors: Array[Color] = []
+var _far_sprite: Sprite2D = null
+var _mid_sprite: Sprite2D = null
 
 
-func build(seed_value: int) -> void:
+func build(_seed_value: int) -> void:
 	if _built or _backdrop_far == null or _backdrop_mid == null:
 		return
 	_built = true
 
 	var deep_space := Polygon2D.new()
 	deep_space.name = "DeepSpaceFill"
-	deep_space.color = Color(0.03, 0.04, 0.08, 1.0)
+	deep_space.color = DEPLETED_ASH_COLOR
 	deep_space.polygon = PackedVector2Array([
 		Vector2(-1800.0, -1800.0),
 		Vector2(1800.0, -1800.0),
@@ -50,47 +36,26 @@ func build(seed_value: int) -> void:
 	])
 	_backdrop_far.add_child(deep_space)
 
-	var nebula_specs: Array[NebulaCloudSpec] = [
-		NebulaCloudSpec.new(Vector2(-280.0, -120.0), 520.0, 310.0, Color(0.11, 0.14, 0.30, 0.36)),
-		NebulaCloudSpec.new(Vector2(310.0, 110.0), 480.0, 290.0, Color(0.07, 0.22, 0.32, 0.32)),
-		NebulaCloudSpec.new(Vector2(40.0, -40.0), 340.0, 210.0, Color(0.18, 0.10, 0.28, 0.24)),
-	]
-	for i: int in range(nebula_specs.size()):
-		var spec: NebulaCloudSpec = nebula_specs[i]
-		var cloud := Polygon2D.new()
-		cloud.name = "NebulaCloud_%d" % i
-		cloud.position = spec.pos
-		cloud.color = spec.color
-		cloud.polygon = _make_ellipse_polygon(spec.radius_x, spec.radius_y, 18)
-		_backdrop_far.add_child(cloud)
-		_clouds.append(cloud)
-		_cloud_base_colors.append(spec.color)
+	_far_sprite = Sprite2D.new()
+	_far_sprite.name = "NebulaFarLayer"
+	_far_sprite.texture = NEBULA_FAR_TEX
+	_far_sprite.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	_far_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_far_sprite.region_enabled = true
+	_far_sprite.region_rect = Rect2(-900.0, -900.0, 1800.0, 1800.0)
+	_far_sprite.scale = Vector2(2.0, 2.0)
+	_backdrop_far.add_child(_far_sprite)
 
-	var star_rng := RandomNumberGenerator.new()
-	star_rng.seed = seed_value + 101
-	for i: int in range(54):
-		var is_mid: bool = (i % 3 == 0)
-		var star := Polygon2D.new()
-		star.name = "Star_%d" % i
-		star.position = Vector2(
-			star_rng.randf_range(-1100.0, 1100.0),
-			star_rng.randf_range(-900.0, 900.0)
-		)
-		var radius: float = star_rng.randf_range(1.8, 3.2) if is_mid else star_rng.randf_range(1.0, 1.9)
-		var alpha: float = star_rng.randf_range(0.45, 0.85) if is_mid else star_rng.randf_range(0.20, 0.48)
-		star.color = Color(0.78, 0.90, 1.0, alpha)
-		star.polygon = PackedVector2Array([
-			Vector2(0.0, -radius),
-			Vector2(radius, 0.0),
-			Vector2(0.0, radius),
-			Vector2(-radius, 0.0),
-		])
-		if is_mid:
-			_backdrop_mid.add_child(star)
-		else:
-			_backdrop_far.add_child(star)
-		_stars.append(star)
-		_star_base_colors.append(star.color)
+	_mid_sprite = Sprite2D.new()
+	_mid_sprite.name = "NebulaMidLayer"
+	_mid_sprite.texture = NEBULA_MID_TEX
+	_mid_sprite.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	_mid_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_mid_sprite.region_enabled = true
+	_mid_sprite.region_rect = Rect2(-900.0, -900.0, 1800.0, 1800.0)
+	_mid_sprite.scale = Vector2(2.0, 2.0)
+	_backdrop_mid.add_child(_mid_sprite)
+
 	_apply_depletion()
 
 
@@ -104,22 +69,20 @@ func get_depletion() -> float:
 
 
 func _apply_depletion() -> void:
-	var dim_cloud: float = lerpf(1.0, DEPLETED_CLOUD_DIM, _depletion)
-	for i: int in range(_clouds.size()):
-		var cloud: Polygon2D = _clouds[i]
-		if not is_instance_valid(cloud):
-			continue
-		var base: Color = _cloud_base_colors[i]
-		var tinted: Color = base.lerp(DEPLETED_ASH_COLOR, _depletion * DEPLETED_CLOUD_BLEND)
-		tinted.a = base.a * dim_cloud
-		cloud.color = tinted
-	var dim_star: float = lerpf(1.0, DEPLETED_STAR_DIM, _depletion)
-	for i: int in range(_stars.size()):
-		var star: Polygon2D = _stars[i]
-		if not is_instance_valid(star):
-			continue
-		var base: Color = _star_base_colors[i]
-		star.color = Color(base.r, base.g, base.b, base.a * dim_star)
+	var dim_factor: float = lerpf(1.0, DEPLETED_CLOUD_DIM, _depletion)
+	var far_tint: Color = Color.WHITE.lerp(
+		Color(0.55, 0.60, 0.72, 1.0),
+		_depletion * DEPLETED_CLOUD_BLEND
+	)
+	if is_instance_valid(_far_sprite):
+		_far_sprite.modulate = Color(
+			far_tint.r * lerpf(1.0, 0.36, _depletion),
+			far_tint.g * lerpf(1.0, 0.38, _depletion),
+			far_tint.b * lerpf(1.0, 0.44, _depletion),
+			1.0
+		)
+	if is_instance_valid(_mid_sprite):
+		_mid_sprite.modulate = Color(1.0, 1.0, 1.0, dim_factor)
 
 
 func update_parallax(rig_offset: Vector2) -> void:
@@ -127,11 +90,3 @@ func update_parallax(rig_offset: Vector2) -> void:
 		_backdrop_far.position = -rig_offset * 0.03
 	if _backdrop_mid != null:
 		_backdrop_mid.position = -rig_offset * 0.08
-
-
-func _make_ellipse_polygon(rx: float, ry: float, sides: int) -> PackedVector2Array:
-	var pts := PackedVector2Array()
-	for i: int in range(sides):
-		var angle: float = (TAU * float(i)) / float(sides)
-		pts.append(Vector2(cos(angle) * rx, sin(angle) * ry))
-	return pts

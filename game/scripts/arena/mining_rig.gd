@@ -69,6 +69,8 @@ const HIT_FLASH_COLOR_REDUCED: Color = Color(1.0, 0.88, 0.84, 1.0)
 
 @onready var _rig_visual: Node2D = $RigVisual
 @onready var _thruster_glow: Polygon2D = $RigVisual/ThrusterGlow
+@onready var _rig_sprite: Sprite2D = get_node_or_null("RigVisual/RigSprite") as Sprite2D
+@onready var _thruster_sprite: Sprite2D = get_node_or_null("RigVisual/ThrusterSprite") as Sprite2D
 @onready var _laser_glow: Line2D = $LaserGlow
 @onready var _laser_core: Line2D = $LaserCore
 @onready var _laser_impact: Polygon2D = $LaserImpact
@@ -93,10 +95,34 @@ var _active_ricochet_count: int = 0
 var magnetic_surge_active: bool = false
 var reduced_flash: bool = false
 var _magnet_pulse_phase: float = 0.0
+var _rig_frames: Array[AtlasTexture] = []
+var _thruster_normal_tex: AtlasTexture = null
+var _thruster_overdrive_tex: AtlasTexture = null
+var _current_bank_index: int = 2
 
 
 func _ready() -> void:
+	_load_sprites()
 	_clear_laser_visuals()
+
+
+func _load_sprites() -> void:
+	_rig_frames = [
+		AssetAtlas.get_world_region("rig_hard_left"),
+		AssetAtlas.get_world_region("rig_tilt_left"),
+		AssetAtlas.get_world_region("rig_neutral"),
+		AssetAtlas.get_world_region("rig_tilt_right"),
+		AssetAtlas.get_world_region("rig_hard_right"),
+	]
+	_thruster_normal_tex = AssetAtlas.get_world_region("thruster_normal")
+	_thruster_overdrive_tex = AssetAtlas.get_world_region("thruster_overdrive")
+	_current_bank_index = 2
+	if _rig_sprite != null and _rig_frames[2] != null:
+		_rig_sprite.texture = _rig_frames[2]
+		_rig_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if _thruster_sprite != null and _thruster_normal_tex != null:
+		_thruster_sprite.texture = _thruster_normal_tex
+		_thruster_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 
 func _input(event: InputEvent) -> void:
@@ -213,6 +239,9 @@ func reset_for_run(start_world_pos: Vector2) -> void:
 		_rig_visual.rotation = 0.0
 		_rig_visual.scale = Vector2.ONE
 		_rig_visual.modulate = Color.WHITE
+	_current_bank_index = 2
+	if _rig_sprite != null and _rig_frames.size() == 5 and _rig_frames[2] != null:
+		_rig_sprite.texture = _rig_frames[2]
 	_clear_laser_visuals()
 	reset_physics_interpolation()
 	heat_changed.emit(_siphon_heat, max_siphon_heat, false, 0.0, false)
@@ -495,13 +524,41 @@ func _clear_laser_visuals() -> void:
 func _update_visual_banking(delta: float) -> void:
 	if _rig_visual == null:
 		return
+	var norm_vx: float = clampf(_velocity.x / max_speed, -1.0, 1.0)
 	var speed_ratio: float = clampf(_velocity.length() / max_speed, 0.0, 1.0)
-	var bank_angle: float = clampf(_velocity.x / max_speed, -1.0, 1.0) * 0.32
 	var visual_blend: float = 1.0 - exp(-14.0 * delta)
-	_rig_visual.rotation = lerpf(_rig_visual.rotation, bank_angle, visual_blend)
-	var tilt_x: float = 1.0 - absf(_velocity.x / max_speed) * 0.12
-	_rig_visual.scale = Vector2(lerpf(_rig_visual.scale.x, tilt_x, visual_blend), 1.0)
-	if _thruster_glow != null:
+	var has_sprite_bank: bool = _rig_sprite != null and _rig_frames.size() == 5 and _rig_frames[2] != null
+	if has_sprite_bank:
+		var next_bank: int = 2
+		if norm_vx <= -0.58:
+			next_bank = 0
+		elif norm_vx <= -0.18:
+			next_bank = 1
+		elif norm_vx >= 0.58:
+			next_bank = 4
+		elif norm_vx >= 0.18:
+			next_bank = 3
+		if next_bank != _current_bank_index and _rig_frames[next_bank] != null:
+			_current_bank_index = next_bank
+			_rig_sprite.texture = _rig_frames[next_bank]
+		var subtle_angle: float = norm_vx * 0.09
+		_rig_visual.rotation = lerpf(_rig_visual.rotation, subtle_angle, visual_blend)
+		_rig_visual.scale = Vector2.ONE
+	else:
+		var bank_angle: float = norm_vx * 0.32
+		_rig_visual.rotation = lerpf(_rig_visual.rotation, bank_angle, visual_blend)
+		var tilt_x: float = 1.0 - absf(norm_vx) * 0.12
+		_rig_visual.scale = Vector2(lerpf(_rig_visual.scale.x, tilt_x, visual_blend), 1.0)
+	if _thruster_sprite != null:
+		var hot_or_boost: bool = is_boosting() or _siphon_heat >= max_siphon_heat * 0.65
+		var target_tex: AtlasTexture = _thruster_overdrive_tex if (hot_or_boost and _thruster_overdrive_tex != null) else _thruster_normal_tex
+		if target_tex != null and _thruster_sprite.texture != target_tex:
+			_thruster_sprite.texture = target_tex
+		var flame_scale_y: float = 0.65 + speed_ratio * 0.72 + (0.32 if is_boosting() else 0.0)
+		var flame_scale_x: float = 0.85 + (0.20 if is_boosting() else 0.0)
+		_thruster_sprite.scale = Vector2(flame_scale_x, flame_scale_y)
+		_thruster_sprite.modulate.a = 0.62 + speed_ratio * 0.38
+	elif _thruster_glow != null:
 		_thruster_glow.scale = Vector2(1.0, 0.65 + speed_ratio * 0.95)
 		_thruster_glow.color = Color(0.28, 0.88, 1.0, 0.45 + speed_ratio * 0.5)
 

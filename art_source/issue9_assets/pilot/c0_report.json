@@ -1,0 +1,21 @@
+{
+  "raw_path": "C:\\Godot\\Prototype Save Planet\\Star-Siphon\\art_source\\issue9_assets\\raw\\c0_pilot_raw.jpg",
+  "raw_size": [
+    1344,
+    756
+  ],
+  "logical_grid": [
+    256,
+    144
+  ],
+  "phase_mad": 0.781,
+  "pure_black_raw": 0,
+  "pure_black_lifted": 0,
+  "pure_black_final": 0,
+  "unique_colors_1x": 6386,
+  "outputs": [
+    "C:\\Godot\\Prototype Save Planet\\Star-Siphon\\art_source\\issue9_assets\\pilot\\c0_1x.png",
+    "C:\\Godot\\Prototype Save Planet\\Star-Siphon\\art_source\\issue9_assets\\pilot\\c0_300pct.png",
+    "C:\\Godot\\Prototype Save Planet\\Star-Siphon\\art_source\\issue9_assets\\pilot\\c0_5x.png"
+  ]
+}

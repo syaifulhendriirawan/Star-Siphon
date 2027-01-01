@@ -11,9 +11,23 @@ signal collected(amount: int)
 @export var scatter_drag: float = 4.5
 
 @onready var _visual: Node2D = $ShardVisual
+@onready var _shard_sprite: Sprite2D = get_node_or_null("ShardVisual/ShardSprite") as Sprite2D
 
 var _velocity: Vector2 = Vector2.ZERO
 var _collected: bool = false
+var _glint_frames: Array[AtlasTexture] = []
+var _glint_timer: float = 0.0
+var _glint_index: int = 0
+
+
+func _ready() -> void:
+	_glint_frames = [
+		AssetAtlas.get_world_region("shard_glint_a"),
+		AssetAtlas.get_world_region("shard_glint_b"),
+	]
+	if _shard_sprite != null and _glint_frames[0] != null:
+		_shard_sprite.texture = _glint_frames[0]
+		_shard_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 
 func launch(initial_velocity: Vector2) -> void:
@@ -33,6 +47,13 @@ func step_pickup(
 
 	if _visual != null:
 		_visual.rotation += 3.2 * delta
+	if _shard_sprite != null and _glint_frames.size() == 2:
+		_glint_timer += delta
+		if _glint_timer >= 0.18:
+			_glint_timer = fposmod(_glint_timer, 0.18)
+			_glint_index = 1 - _glint_index
+			if _glint_frames[_glint_index] != null:
+				_shard_sprite.texture = _glint_frames[_glint_index]
 
 	var to_rig: Vector2 = rig_pos - global_position
 	var dist: float = to_rig.length()

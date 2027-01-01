@@ -10,6 +10,8 @@ uniform vec2 strike_origin_uv = vec2(0.5, 0.36);
 uniform float strike_flash : hint_range(0.0, 1.0) = 0.0;
 uniform float crystal_forest_active : hint_range(0.0, 1.0) = 0.0;
 uniform float ion_aurora_active : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2D earth_mask_tex : hint_default_white, repeat_enable, filter_linear;
+uniform float use_earth_mask : hint_range(0.0, 1.0) = 0.0;
 
 uniform vec4 rock_dark_color : source_color = vec4(0.09, 0.11, 0.15, 1.0);
 uniform vec4 rock_light_color : source_color = vec4(0.24, 0.27, 0.33, 1.0);
@@ -75,15 +77,27 @@ void fragment() {
 
 		float continents = fbm3(surf * 1.35 + vec2(2.4, -1.2));
 		float craters = fbm3(surf * 4.2 + vec2(-3.1, 4.7));
+		float micro_relief = fbm3(surf * 8.5 + vec2(1.7, -5.3));
 		float veins = smoothstep(0.56, 0.78, fbm3(surf * 3.1 + vec2(6.5, 2.2)));
+		if (use_earth_mask > 0.5) {
+			vec2 eq_uv = vec2(lon / 6.2831853 + 0.5, lat / 3.1415926 + 0.5);
+			float mask_val = texture(earth_mask_tex, eq_uv).r;
+			float eroded_mask = mask_val + (craters - 0.5) * 0.24 + (micro_relief - 0.5) * 0.14;
+			float land_shape = smoothstep(0.26, 0.62, eroded_mask);
+			continents = mix(continents, land_shape * (0.58 + 0.42 * craters), 0.78 * use_earth_mask);
+			veins = max(veins * 0.55, smoothstep(0.72, 0.92, mask_val) * use_earth_mask);
+		}
 
 		vec3 light_dir = normalize(vec3(-0.45, -0.35, 0.82));
 		float ndl = clamp(dot(n, light_dir), 0.0, 1.0);
 		float terminator = smoothstep(0.0, 0.55, ndl);
 		float shade = mix(0.18, 1.0, terminator);
 
-		float crater_tint = smoothstep(0.32, 0.74, continents * 0.7 + craters * 0.3);
+		float crater_tint = smoothstep(0.24, 0.78, continents * 0.62 + craters * 0.26 + micro_relief * 0.12);
 		vec3 rock_rgb = mix(rock_dark_color.rgb, rock_light_color.rgb, crater_tint) * shade;
+		// Faint dying volcanic/ash fissure glow on un-restored Earth for dramatic mood.
+		float ember_fade = 1.0 - clamp(restoration * 2.2, 0.0, 1.0);
+		rock_rgb += vec3(0.52, 0.16, 0.08) * smoothstep(0.68, 0.90, veins) * ember_fade * (0.35 + 0.65 * shade) * 0.55;
 
 		// Visual curve ensures Strike 1 paints an unmistakable glowing sector on Earth.
 		// Clamp pow() bases above 0.0 to avoid WebGL2/ANGLE NaN artifacts on mobile GPUs.
