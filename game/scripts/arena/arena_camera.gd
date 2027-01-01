@@ -15,6 +15,7 @@ var _last_usec: int = 0
 var _rest_offset: Vector2 = Vector2.ZERO
 var _rest_rotation: float = 0.0
 var _paused: bool = false
+var _shake_scale: float = 1.0
 
 
 func _enter_tree() -> void:
@@ -33,7 +34,7 @@ func _process(_delta: float) -> void:
 		offset = _rest_offset
 		rotation = _rest_rotation
 		return
-	var shake: float = _trauma * _trauma * strength
+	var shake: float = _trauma * _trauma * strength * _shake_scale
 	_time += dt * 30.0
 	offset = _rest_offset + max_offset * Vector2(sin(_time * 1.7), sin(_time * 2.3)) * shake
 	rotation = _rest_rotation + max_roll * shake * sin(_time * 1.1)
@@ -44,7 +45,7 @@ func _exit_tree() -> void:
 
 
 func add_trauma(amount: float) -> void:
-	if amount <= 0.0:
+	if amount <= 0.0 or _shake_scale <= 0.0:
 		return
 	if _trauma <= 0.0:
 		_last_usec = Time.get_ticks_usec()
@@ -64,6 +65,16 @@ func reset_shake() -> void:
 	_time = 0.0
 	offset = _rest_offset
 	rotation = _rest_rotation
+
+
+func set_shake_scale(scale_value: float) -> void:
+	_shake_scale = clampf(scale_value, 0.0, 1.0)
+	if _shake_scale <= 0.0:
+		reset_shake()
+
+
+func get_shake_scale() -> float:
+	return _shake_scale
 
 
 func get_trauma() -> float:

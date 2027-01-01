@@ -5,6 +5,7 @@ extends CanvasLayer
 ## station backdrop placeholder, and action bar (Fire Beam / Launch Siphon Run).
 
 signal launch_run_requested()
+signal settings_requested()
 signal strike_fire_requested()
 signal turbo_toggled(enabled: bool)
 signal strike_impact_applied(target_restoration: float, target_depletion: float)
@@ -55,6 +56,7 @@ const DEFAULT_STRIKE_ORIGIN_UV: Vector2 = Vector2(0.5, 0.36)
 @onready var _fire_beam_button: Button = %FireBeamButton
 @onready var _charge_progress_bar: ProgressBar = %ChargeProgressBar
 @onready var _launch_run_button: Button = %LaunchRunButton
+@onready var _settings_button: Button = %SettingsButton
 
 var _is_paused: bool = false
 var _is_visible_state: bool = false
@@ -85,6 +87,7 @@ func _ready() -> void:
 	var built: ScifiTheme.ThemeBundle = ScifiTheme.build_hud_theme()
 	_station_root.theme = built.theme
 	_launch_run_button.pressed.connect(_on_launch_run_pressed)
+	_settings_button.pressed.connect(_on_settings_button_pressed)
 	_upgrades_button.pressed.connect(_on_upgrades_button_pressed)
 	_turbo_toggle_button.toggled.connect(_on_turbo_toggled)
 	_fire_beam_button.button_down.connect(_on_fire_button_down)
@@ -507,6 +510,12 @@ func set_biome_visuals(crystal_forest: float, ion_aurora: float) -> void:
 		_presenter.set_biome_visuals(crystal_forest, ion_aurora)
 
 
+func set_accessibility(shake_scale: float, reduced_flash: bool) -> void:
+	if _presenter != null:
+		_presenter.set_shake_scale(shake_scale)
+		_presenter.set_reduced_flash(reduced_flash)
+
+
 func set_strike_affordable(affordable: bool) -> void:
 	_strike_affordable = affordable
 	if not affordable:
@@ -585,6 +594,10 @@ func get_strikes_label() -> Label:
 
 func get_launch_run_button() -> Button:
 	return _launch_run_button
+
+
+func get_settings_button() -> Button:
+	return _settings_button
 
 
 func get_world_pivot_scale() -> Vector2:
@@ -779,6 +792,11 @@ func _sync_controls() -> void:
 		_launch_run_button.disabled = not launch_enabled
 		if not launch_enabled:
 			_launch_run_button.release_focus()
+	if _settings_button != null:
+		var settings_enabled: bool = _is_visible_state and not _is_paused and not _is_striking
+		_settings_button.disabled = not settings_enabled
+		if not settings_enabled:
+			_settings_button.release_focus()
 	if _upgrade_panel != null:
 		_upgrade_panel.set_interaction_state(_is_paused, _is_striking)
 	if _blackout_overlay != null:
@@ -904,6 +922,12 @@ func _on_launch_run_pressed() -> void:
 		return
 	close_upgrade_panel(false)
 	launch_run_requested.emit()
+
+
+func _on_settings_button_pressed() -> void:
+	if not _is_visible_state or _is_paused or _is_striking:
+		return
+	settings_requested.emit()
 
 
 func _on_upgrades_button_pressed() -> void:
